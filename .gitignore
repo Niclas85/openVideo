@@ -1,0 +1,44 @@
+*.iml
+.gradle/
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Module build outputs
+**/build/
+**/.cxx/
+
+# Keystore files
+*.jks
+*.keystore
+
+# Profiling
+*.hprof
+
+# Android profiling
+*.trace
+
+# Bundle outputs
+*.aab
+*.apk
+
+# Generated files
+bin/
+gen/
+out/
+
+# Log files
+*.log
+
+# JavaScript dependencies
+node_modules/
+
+# Appium run artifacts
+tests/appium/*.png
+tests/appium/*.xml
