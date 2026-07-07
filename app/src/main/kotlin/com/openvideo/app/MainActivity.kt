@@ -13,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,13 +56,26 @@ private fun OpenVideoApp() {
                     }
                     context.startActivity(Intent.createChooser(send, "Export teilen"))
                 }
+                is EditorEvent.FrameExportFinished -> {
+                    val authority = context.packageName + ".fileprovider"
+                    val uri = FileProvider.getUriForFile(context, authority, event.file)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Frame teilen"))
+                }
                 else -> {}
             }
         }
     }
 
     OpenVideoTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF090A0F),
+        ) {
             EditorScreen(
                 viewModel = viewModel,
                 onImportClick = {

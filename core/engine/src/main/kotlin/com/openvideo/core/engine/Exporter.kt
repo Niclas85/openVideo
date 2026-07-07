@@ -3,7 +3,6 @@ package com.openvideo.core.engine
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -33,13 +32,27 @@ class Exporter(private val context: Context) {
             val editedItems = project.tracks
                 .flatMap { it.clips }
                 .map { clip ->
-                    val videoEffects = EffectMapper.map(clip.effects)
+                    val mappedEffects = EffectMapper.mapForExport(clip.effects)
                     val shouldRemoveAudio = removeAudio ||
                         clip.volume <= 0f ||
                         clip.effects.any { it is AudioMute }
-                    EditedMediaItem.Builder(MediaItem.fromUri(clip.sourceUri))
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(clip.sourceUri)
+                        .setClipStartPositionMs((clip.sourceInMicros / 1_000L).coerceAtLeast(0L))
+                        .apply {
+                            if (clip.sourceOutMicros > clip.sourceInMicros) {
+                                setClipEndPositionMs(clip.sourceOutMicros / 1_000L)
+                            }
+                        }
+                        .build()
+                    EditedMediaItem.Builder(mediaItem)
                         .setRemoveAudio(shouldRemoveAudio)
-                        .setEffects(Effects(emptyList<AudioProcessor>(), videoEffects))
+                        .setEffects(
+                            Effects(
+                                mappedEffects.audioProcessors,
+                                mappedEffects.videoEffects,
+                            ),
+                        )
                         .build()
                 }
 

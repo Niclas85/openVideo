@@ -14,7 +14,12 @@ data class Clip(
     val volume: Float = 1f,
     val effects: List<Effect> = emptyList(),
 ) {
-    val sourceDurationMicros: Long get() = sourceOutMicros - sourceInMicros
+    val sourceDurationMicros: Long
+        get() = if (sourceOutMicros > sourceInMicros) {
+            sourceOutMicros - sourceInMicros
+        } else {
+            0L
+        }
     val timelineDurationMicros: Long get() = (sourceDurationMicros / speed).toLong()
     val timelineEndMicros: Long get() = timelineStartMicros + timelineDurationMicros
 }

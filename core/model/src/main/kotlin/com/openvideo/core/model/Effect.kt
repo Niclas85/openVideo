@@ -17,6 +17,7 @@ data class Zoom(
     override val endMicros: Long,
     val focusPoint: NormalizedPoint,
     val factorKeyframes: List<FloatKeyframe>,
+    val focusKeyframes: List<PointKeyframe> = emptyList(),
     val easing: Easing = Easing.EASE_IN_OUT,
 ) : Effect
 

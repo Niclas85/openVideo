@@ -4,9 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "smoke": "node smoke.test.js"
+    "smoke": "node smoke.test.js",
+    "follow": "node follow.test.js"
   },
   "dependencies": {
     "webdriverio": "^9.4.5"
+  },
+  "devDependencies": {
+    "appium": "2.19.0",
+    "appium-uiautomator2-driver": "4.2.5"
   }
 }

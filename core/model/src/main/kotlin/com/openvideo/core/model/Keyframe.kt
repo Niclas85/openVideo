@@ -10,6 +10,13 @@ data class FloatKeyframe(
 )
 
 @Serializable
+data class PointKeyframe(
+    val timeMicros: Long,
+    val point: NormalizedPoint,
+    val easing: Easing = Easing.EASE_IN_OUT,
+)
+
+@Serializable
 data class NormalizedPoint(val x: Float, val y: Float) {
     init {
         require(x in 0f..1f) { "x must be in [0,1], was $x" }

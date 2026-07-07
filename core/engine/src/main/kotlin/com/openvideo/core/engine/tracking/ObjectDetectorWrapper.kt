@@ -10,8 +10,8 @@ import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult
 import java.io.Closeable
 import kotlin.math.roundToInt
 
-private const val MAX_RESULTS = 8
-private const val SCORE_THRESHOLD = 0.25f
+private const val MAX_RESULTS = 12
+private const val SCORE_THRESHOLD = 0.18f
 private const val MAX_DETECTION_EDGE_PX = 1280
 private const val BOX_PADDING_FRACTION = 0.12f
 private const val MIN_BOX_PADDING_PX = 6f

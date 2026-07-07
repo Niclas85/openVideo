@@ -11,18 +11,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.openvideo.core.model.FilterPreset
 import com.openvideo.feature.editor.ui.ContextMenuSheet
 import com.openvideo.feature.editor.ui.PreviewSurface
 import com.openvideo.feature.editor.ui.TimelinePanel
@@ -32,6 +41,7 @@ import com.openvideo.feature.editor.ui.TopActionBar
 fun EditorScreen(
     viewModel: EditorViewModel = viewModel(),
     onImportClick: () -> Unit = {},
+    onLoadTestVideo: () -> Unit = viewModel::loadTestVideo,
 ) {
     val state by viewModel.state.collectAsState()
     val configuration = LocalConfiguration.current
@@ -39,6 +49,8 @@ fun EditorScreen(
         configuration.screenWidthDp >= 840
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var exportDialogOpen by remember { mutableStateOf(false) }
+    var exportName by remember { mutableStateOf("mein_video") }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -54,13 +66,50 @@ fun EditorScreen(
             TopActionBar(
                 onImport = onImportClick,
                 onSaveProject = viewModel::onSaveProject,
-                onExport = viewModel::onExport,
+                onExport = { exportDialogOpen = true },
                 exporting = state.exporting,
                 canExport = state.project != null,
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = Color(0xFF090A0F),
+        contentColor = Color.White,
     ) { padding ->
+        if (exportDialogOpen) {
+            AlertDialog(
+                onDismissRequest = { if (!state.exporting) exportDialogOpen = false },
+                title = { Text("Export benennen") },
+                text = {
+                    OutlinedTextField(
+                        value = exportName,
+                        onValueChange = { exportName = it },
+                        singleLine = true,
+                        label = { Text("Dateiname") },
+                        suffix = { Text(".mp4") },
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !state.exporting,
+                        onClick = {
+                            viewModel.onExport(exportName)
+                            exportDialogOpen = false
+                        },
+                    ) {
+                        Text("Exportieren")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !state.exporting,
+                        onClick = { exportDialogOpen = false },
+                    ) {
+                        Text("Abbrechen")
+                    }
+                },
+            )
+        }
+
         val content = Modifier
             .fillMaxSize()
             .padding(padding)
@@ -72,13 +121,18 @@ fun EditorScreen(
                     PreviewSurface(
                         player = viewModel.player,
                         hasVideo = state.project != null,
-                        detectedBoxes = state.detectedBoxes,
-                        selectedBoxIndex = state.followingBoxIndex,
-                        selectedPoint = state.selection?.focusPoint,
-                        textOverlay = state.textOverlay,
+                        detectedBoxes = if (state.previewOriginal) emptyList() else state.detectedBoxes,
+                        selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
+                        selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
+                        zoomFactor = if (state.previewOriginal) 1f else state.zoomFactor,
+                        aspectCrop = state.aspectCrop,
+                        activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
+                        filterIntensity = if (state.previewOriginal) 1f else state.filterIntensity,
+                        textOverlay = if (state.previewOriginal) null else state.textOverlay,
                         onTapAt = viewModel::onPreviewTap,
                         onDetectionTap = viewModel::onDetectionTap,
                         onImportClick = onImportClick,
+                        onLoadTestVideo = onLoadTestVideo,
                         onTogglePlayPause = viewModel::togglePlayPause,
                         modifier = Modifier.weight(1f),
                     )
@@ -87,6 +141,20 @@ fun EditorScreen(
                         hasVideo = state.project != null,
                         onTogglePlayPause = viewModel::togglePlayPause,
                         state = state.timeline,
+                        trimInMicros = state.trimInMicros,
+                        trimOutMicros = state.trimOutMicros,
+                        zoomFactor = state.zoomFactor,
+                        zoomKeyframes = state.zoomKeyframes,
+                        followKeyframes = state.calculatedFollowKeyframes,
+                        stabilizationKeyframes = state.stabilizationKeyframes,
+                        playbackSpeed = state.playbackSpeed,
+                        speedKeyframes = state.speedKeyframes,
+                        activeFilter = state.activeFilter,
+                        filterIntensity = state.filterIntensity,
+                        aspectCrop = state.aspectCrop,
+                        autoOptimizeEnabled = state.autoOptimizeEnabled,
+                        stabilizationEnabled = state.stabilizationEnabled,
+                        textOverlay = state.textOverlay,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -100,36 +168,68 @@ fun EditorScreen(
                         selection = state.selection,
                         audioMuted = state.audioMuted,
                         zoomFactor = state.zoomFactor,
+                        zoomKeyframeCount = state.zoomKeyframes.size,
                         activeFilter = state.activeFilter,
                         filterIntensity = state.filterIntensity,
                         playbackSpeed = state.playbackSpeed,
+                        speedKeyframeCount = state.speedKeyframes.size,
                         aspectCrop = state.aspectCrop,
+                        trimInMicros = state.trimInMicros,
+                        trimOutMicros = state.trimOutMicros,
                         textOverlay = state.textOverlay,
+                        autoOptimizeEnabled = state.autoOptimizeEnabled,
+                        stabilizationEnabled = state.stabilizationEnabled,
                         followObjectActive = state.detectedBoxes.isNotEmpty(),
                         detecting = state.detecting,
+                        previewOriginal = state.previewOriginal,
+                        canUndo = state.canUndo,
+                        canRedo = state.canRedo,
+                        trackingQuality = state.trackingQuality,
+                        processingProgressPercent = state.processingProgressPercent,
+                        processingLabel = state.processingLabel,
                         onAction = viewModel::onContextAction,
+                        onUndo = viewModel::undo,
+                        onRedo = viewModel::redo,
+                        onToggleOriginalPreview = viewModel::toggleOriginalPreview,
+                        onPreset = viewModel::applyPreset,
                         onZoomChange = viewModel::setZoomFactor,
+                        onAddZoomKeyframe = viewModel::addZoomKeyframe,
+                        onSmoothZoomKeyframes = viewModel::smoothZoomKeyframes,
                         onIntensityChange = viewModel::setFilterIntensity,
                         onSpeedChange = viewModel::setSpeed,
+                        onAddSpeedKeyframe = viewModel::addSpeedKeyframe,
+                        onSmoothSpeedKeyframes = viewModel::smoothSpeedKeyframes,
                         onAspectChange = viewModel::setAspectCrop,
+                        onMarkTrimIn = viewModel::markTrimIn,
+                        onMarkTrimOut = viewModel::markTrimOut,
+                        onClearTrim = viewModel::clearTrim,
+                        onResetZoom = viewModel::resetZoom,
+                        onResetSpeed = viewModel::resetSpeed,
+                        onResetFilter = viewModel::resetFilter,
+                        onResetFormat = viewModel::resetFormat,
                     )
                 }
             }
         } else {
             Column(
-                content.verticalScroll(rememberScrollState()),
+                content,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PreviewSurface(
                     player = viewModel.player,
                     hasVideo = state.project != null,
-                    detectedBoxes = state.detectedBoxes,
-                    selectedBoxIndex = state.followingBoxIndex,
-                    selectedPoint = state.selection?.focusPoint,
-                    textOverlay = state.textOverlay,
+                    detectedBoxes = if (state.previewOriginal) emptyList() else state.detectedBoxes,
+                    selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
+                    selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
+                    zoomFactor = if (state.previewOriginal) 1f else state.zoomFactor,
+                    aspectCrop = state.aspectCrop,
+                    activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
+                    filterIntensity = if (state.previewOriginal) 1f else state.filterIntensity,
+                    textOverlay = if (state.previewOriginal) null else state.textOverlay,
                     onTapAt = viewModel::onPreviewTap,
                     onDetectionTap = viewModel::onDetectionTap,
                     onImportClick = onImportClick,
+                    onLoadTestVideo = onLoadTestVideo,
                     onTogglePlayPause = viewModel::togglePlayPause,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -140,26 +240,74 @@ fun EditorScreen(
                     hasVideo = state.project != null,
                     onTogglePlayPause = viewModel::togglePlayPause,
                     state = state.timeline,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                ContextMenuSheet(
-                    hasVideo = state.project != null,
-                    selection = state.selection,
-                    audioMuted = state.audioMuted,
+                    trimInMicros = state.trimInMicros,
+                    trimOutMicros = state.trimOutMicros,
                     zoomFactor = state.zoomFactor,
+                    zoomKeyframes = state.zoomKeyframes,
+                    followKeyframes = state.calculatedFollowKeyframes,
+                    stabilizationKeyframes = state.stabilizationKeyframes,
+                    playbackSpeed = state.playbackSpeed,
+                    speedKeyframes = state.speedKeyframes,
                     activeFilter = state.activeFilter,
                     filterIntensity = state.filterIntensity,
-                    playbackSpeed = state.playbackSpeed,
                     aspectCrop = state.aspectCrop,
+                    autoOptimizeEnabled = state.autoOptimizeEnabled,
+                    stabilizationEnabled = state.stabilizationEnabled,
                     textOverlay = state.textOverlay,
-                    followObjectActive = state.detectedBoxes.isNotEmpty(),
-                    detecting = state.detecting,
-                    onAction = viewModel::onContextAction,
-                    onZoomChange = viewModel::setZoomFactor,
-                    onIntensityChange = viewModel::setFilterIntensity,
-                    onSpeedChange = viewModel::setSpeed,
-                    onAspectChange = viewModel::setAspectCrop,
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    ContextMenuSheet(
+                        hasVideo = state.project != null,
+                        selection = state.selection,
+                        audioMuted = state.audioMuted,
+                        zoomFactor = state.zoomFactor,
+                        zoomKeyframeCount = state.zoomKeyframes.size,
+                        activeFilter = state.activeFilter,
+                        filterIntensity = state.filterIntensity,
+                        playbackSpeed = state.playbackSpeed,
+                        speedKeyframeCount = state.speedKeyframes.size,
+                        aspectCrop = state.aspectCrop,
+                        trimInMicros = state.trimInMicros,
+                        trimOutMicros = state.trimOutMicros,
+                        textOverlay = state.textOverlay,
+                        autoOptimizeEnabled = state.autoOptimizeEnabled,
+                        stabilizationEnabled = state.stabilizationEnabled,
+                        followObjectActive = state.detectedBoxes.isNotEmpty(),
+                        detecting = state.detecting,
+                        previewOriginal = state.previewOriginal,
+                        canUndo = state.canUndo,
+                        canRedo = state.canRedo,
+                        trackingQuality = state.trackingQuality,
+                        processingProgressPercent = state.processingProgressPercent,
+                        processingLabel = state.processingLabel,
+                        onAction = viewModel::onContextAction,
+                        onUndo = viewModel::undo,
+                        onRedo = viewModel::redo,
+                        onToggleOriginalPreview = viewModel::toggleOriginalPreview,
+                        onPreset = viewModel::applyPreset,
+                        onZoomChange = viewModel::setZoomFactor,
+                        onAddZoomKeyframe = viewModel::addZoomKeyframe,
+                        onSmoothZoomKeyframes = viewModel::smoothZoomKeyframes,
+                        onIntensityChange = viewModel::setFilterIntensity,
+                        onSpeedChange = viewModel::setSpeed,
+                        onAddSpeedKeyframe = viewModel::addSpeedKeyframe,
+                        onSmoothSpeedKeyframes = viewModel::smoothSpeedKeyframes,
+                        onAspectChange = viewModel::setAspectCrop,
+                        onMarkTrimIn = viewModel::markTrimIn,
+                        onMarkTrimOut = viewModel::markTrimOut,
+                        onClearTrim = viewModel::clearTrim,
+                        onResetZoom = viewModel::resetZoom,
+                        onResetSpeed = viewModel::resetSpeed,
+                        onResetFilter = viewModel::resetFilter,
+                        onResetFormat = viewModel::resetFormat,
+                    )
+                }
             }
         }
     }

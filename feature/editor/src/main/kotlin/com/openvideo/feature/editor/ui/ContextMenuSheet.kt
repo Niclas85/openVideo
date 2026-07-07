@@ -4,20 +4,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,7 +39,10 @@ import androidx.compose.ui.unit.sp
 import com.openvideo.core.model.AspectRatio
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.feature.editor.ContextAction
+import com.openvideo.feature.editor.EditorPreset
 import com.openvideo.feature.editor.Selection
+import com.openvideo.feature.editor.TrackingQuality
+import com.openvideo.feature.editor.formatMicros
 
 @Composable
 fun ContextMenuSheet(
@@ -40,21 +50,53 @@ fun ContextMenuSheet(
     selection: Selection?,
     audioMuted: Boolean,
     zoomFactor: Float,
+    zoomKeyframeCount: Int,
     activeFilter: FilterPreset,
     filterIntensity: Float,
     playbackSpeed: Float,
+    speedKeyframeCount: Int,
     aspectCrop: AspectRatio,
+    trimInMicros: Long,
+    trimOutMicros: Long,
     textOverlay: String?,
+    autoOptimizeEnabled: Boolean,
+    stabilizationEnabled: Boolean,
     followObjectActive: Boolean,
     detecting: Boolean,
+    previewOriginal: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    trackingQuality: TrackingQuality?,
+    processingProgressPercent: Int?,
+    processingLabel: String?,
     onAction: (ContextAction) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToggleOriginalPreview: () -> Unit,
+    onPreset: (EditorPreset) -> Unit,
     onZoomChange: (Float) -> Unit,
+    onAddZoomKeyframe: () -> Unit,
+    onSmoothZoomKeyframes: () -> Unit,
     onIntensityChange: (Float) -> Unit,
     onSpeedChange: (Float) -> Unit,
+    onAddSpeedKeyframe: () -> Unit,
+    onSmoothSpeedKeyframes: () -> Unit,
     onAspectChange: (AspectRatio) -> Unit,
+    onMarkTrimIn: () -> Unit,
+    onMarkTrimOut: () -> Unit,
+    onClearTrim: () -> Unit,
+    onResetZoom: () -> Unit,
+    onResetSpeed: () -> Unit,
+    onResetFilter: () -> Unit,
+    onResetFormat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!hasVideo) return
+    val optimizeBusy = processingLabel == "Optimieren"
+    val stabilizeBusy = processingLabel == "Stabilisieren"
+    val progressText = processingProgressPercent?.let { percent ->
+        "${processingLabel ?: "Verarbeitung"} ${percent.coerceIn(0, 100)}%"
+    }
 
     val filters = listOf(
         FilterPreset.NONE to "Kein",
@@ -69,9 +111,9 @@ fun ContextMenuSheet(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF16171C))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .background(Color(0xFF11131A))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Header(selection = selection)
 
@@ -79,7 +121,7 @@ fun ContextMenuSheet(
             item {
                 QuickActionButton(
                     label = when {
-                        detecting -> "Suche..."
+                        detecting -> "Suche ${processingProgressPercent ?: 0}%"
                         followObjectActive -> "Folgen aus"
                         else -> "Folgen"
                     },
@@ -87,6 +129,47 @@ fun ContextMenuSheet(
                     active = followObjectActive || detecting,
                     contentDescription = "action_follow",
                     onClick = { onAction(ContextAction.FollowObject) },
+                )
+            }
+            item {
+                QuickActionButton(
+                    label = "Zurueck",
+                    icon = Icons.Default.CenterFocusStrong,
+                    active = false,
+                    enabled = canUndo,
+                    accentColor = MenuColors.History,
+                    contentDescription = "action_undo",
+                    onClick = onUndo,
+                )
+            }
+            item {
+                QuickActionButton(
+                    label = "Wieder",
+                    icon = Icons.Default.CenterFocusStrong,
+                    active = false,
+                    enabled = canRedo,
+                    accentColor = MenuColors.History,
+                    contentDescription = "action_redo",
+                    onClick = onRedo,
+                )
+            }
+            item {
+                QuickActionButton(
+                    label = if (previewOriginal) "Bearbeitet" else "Original",
+                    icon = Icons.Default.CenterFocusStrong,
+                    active = previewOriginal,
+                    accentColor = MenuColors.Preview,
+                    contentDescription = "action_original_preview",
+                    onClick = onToggleOriginalPreview,
+                )
+            }
+            item {
+                QuickActionButton(
+                    label = "Frame",
+                    icon = Icons.Default.IosShare,
+                    active = false,
+                    contentDescription = "action_export_frame",
+                    onClick = { onAction(ContextAction.ExportFrame) },
                 )
             }
             item {
@@ -107,43 +190,80 @@ fun ContextMenuSheet(
                     onClick = { onAction(ContextAction.AddText) },
                 )
             }
+            item {
+                QuickActionButton(
+                    label = when {
+                        optimizeBusy -> "Optimiere ${processingProgressPercent ?: 0}%"
+                        autoOptimizeEnabled -> "Optimiert"
+                        else -> "Optimieren"
+                    },
+                    icon = Icons.Default.CenterFocusStrong,
+                    active = autoOptimizeEnabled || optimizeBusy,
+                    accentColor = MenuColors.Optimize,
+                    contentDescription = "action_optimize",
+                    onClick = { onAction(ContextAction.ToggleOptimize) },
+                )
+            }
+            item {
+                QuickActionButton(
+                    label = when {
+                        stabilizeBusy -> "Stabilisiere ${processingProgressPercent ?: 0}%"
+                        stabilizationEnabled -> "Stabil"
+                        else -> "Stabilisieren"
+                    },
+                    icon = Icons.Default.CenterFocusStrong,
+                    active = stabilizationEnabled || stabilizeBusy,
+                    accentColor = MenuColors.Stabilize,
+                    contentDescription = "action_stabilize",
+                    onClick = { onAction(ContextAction.ToggleStabilize) },
+                )
+            }
         }
 
-        ControlBlock(
-            title = "Zoom",
-            value = "%.2fx".format(zoomFactor),
-        ) {
-            Slider(
-                value = zoomFactor,
-                onValueChange = onZoomChange,
-                valueRange = 1f..5f,
-                modifier = Modifier.semantics { contentDescription = "zoom_slider" },
+        trackingQuality?.let { quality ->
+            val qualityColor = when (quality) {
+                TrackingQuality.GOOD -> Color(0xFF7CFF92)
+                TrackingQuality.MEDIUM -> Color(0xFFFFD166)
+                TrackingQuality.UNCERTAIN -> Color(0xFFFF6B6B)
+            }
+            Text(
+                text = quality.displayName,
+                color = qualityColor,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                modifier = Modifier.semantics { contentDescription = "tracking_quality" },
             )
         }
 
-        ControlBlock(
-            title = "Tempo",
-            value = "%.2fx".format(playbackSpeed),
-        ) {
-            Slider(
-                value = playbackSpeed,
-                onValueChange = onSpeedChange,
-                valueRange = 0.25f..4f,
-                steps = 14,
-                modifier = Modifier.semantics { contentDescription = "speed_slider" },
-            )
+        processingProgressPercent?.let { percent ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = progressText ?: "Verarbeitung ${percent.coerceIn(0, 100)}%",
+                    color = Color(0xFFE8E8EA),
+                    fontSize = 13.sp,
+                )
+                LinearProgressIndicator(
+                    progress = { percent.coerceIn(0, 100) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "processing_progress" },
+                    color = Color(0xFFB4F06A),
+                    trackColor = Color(0xFF30323A),
+                )
+            }
         }
 
-        ControlBlock(title = "Format", value = aspectCrop.displayName) {
+        ControlBlock(title = "Presets", value = "", color = MenuColors.Preview) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AspectRatio.entries.forEach { ar ->
+                EditorPreset.entries.forEach { preset ->
                     item {
                         FilterChip(
-                            selected = ar == aspectCrop,
-                            onClick = { onAspectChange(ar) },
-                            label = { Text(ar.displayName) },
+                            selected = false,
+                            onClick = { onPreset(preset) },
+                            label = { Text(preset.displayName) },
+                            colors = chipColors(MenuColors.Preview),
                             modifier = Modifier.semantics {
-                                contentDescription = "aspect_${ar.name.lowercase()}"
+                                contentDescription = "preset_${preset.name.lowercase()}"
                             },
                         )
                     }
@@ -152,7 +272,144 @@ fun ContextMenuSheet(
         }
 
         ControlBlock(
+            title = "Zoom",
+            color = MenuColors.Zoom,
+            value = if (zoomKeyframeCount > 0) {
+                "%.2fx · %d Punkte".format(zoomFactor, zoomKeyframeCount)
+            } else {
+                "%.2fx".format(zoomFactor)
+            },
+        ) {
+            Slider(
+                value = zoomFactor,
+                onValueChange = onZoomChange,
+                valueRange = 1f..5f,
+                colors = sliderColors(MenuColors.Zoom),
+                modifier = Modifier.semantics { contentDescription = "zoom_slider" },
+            )
+            KeyframeButtons(
+                color = MenuColors.Zoom,
+                setLabel = "Punkt setzen",
+                smoothEnabled = zoomKeyframeCount >= 3,
+                setDescription = "zoom_keyframe_set",
+                smoothDescription = "zoom_keyframe_smooth",
+                onSet = onAddZoomKeyframe,
+                onSmooth = onSmoothZoomKeyframes,
+            )
+            ResetButton(
+                label = "Zoom reset",
+                color = MenuColors.Zoom,
+                contentDescription = "zoom_reset",
+                onClick = onResetZoom,
+            )
+        }
+
+        ControlBlock(
+            title = "Tempo",
+            color = MenuColors.Speed,
+            value = if (speedKeyframeCount > 0) {
+                "%.2fx · %d Punkte".format(playbackSpeed, speedKeyframeCount)
+            } else {
+                "%.2fx".format(playbackSpeed)
+            },
+        ) {
+            Slider(
+                value = playbackSpeed,
+                onValueChange = onSpeedChange,
+                valueRange = 0.25f..4f,
+                steps = 14,
+                colors = sliderColors(MenuColors.Speed),
+                modifier = Modifier.semantics { contentDescription = "speed_slider" },
+            )
+            KeyframeButtons(
+                color = MenuColors.Speed,
+                setLabel = "Punkt setzen",
+                smoothEnabled = speedKeyframeCount >= 3,
+                setDescription = "speed_keyframe_set",
+                smoothDescription = "speed_keyframe_smooth",
+                onSet = onAddSpeedKeyframe,
+                onSmooth = onSmoothSpeedKeyframes,
+            )
+            ResetButton(
+                label = "Tempo reset",
+                color = MenuColors.Speed,
+                contentDescription = "speed_reset",
+                onClick = onResetSpeed,
+            )
+        }
+
+        ControlBlock(title = "Format", value = aspectCrop.displayName, color = MenuColors.Format) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AspectRatio.entries.forEach { ar ->
+                    item {
+                        FilterChip(
+                            selected = ar == aspectCrop,
+                            onClick = { onAspectChange(ar) },
+                            label = { Text(ar.displayName) },
+                            colors = chipColors(MenuColors.Format),
+                            modifier = Modifier.semantics {
+                                contentDescription = "aspect_${ar.name.lowercase()}"
+                            },
+                        )
+                    }
+                }
+            }
+            ResetButton(
+                label = "Format reset",
+                color = MenuColors.Format,
+                contentDescription = "format_reset",
+                onClick = onResetFormat,
+            )
+        }
+
+        ControlBlock(
+            title = "Schneiden",
+            color = MenuColors.Trim,
+            value = "${formatMicros(trimInMicros)} - ${trimOutMicros.takeIf { it > 0L }?.let(::formatMicros) ?: "Ende"}",
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onMarkTrimIn,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "trim_in" },
+                    colors = actionButtonColors(MenuColors.Trim),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text("Start")
+                }
+                Button(
+                    onClick = onMarkTrimOut,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "trim_out" },
+                    colors = actionButtonColors(MenuColors.Trim),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text("Ende")
+                }
+                Button(
+                    onClick = onClearTrim,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "trim_clear" },
+                    colors = actionButtonColors(MenuColors.Trim),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text("Reset")
+                }
+            }
+        }
+
+        ControlBlock(
             title = "Filter",
+            color = MenuColors.Filter,
             value = filters.firstOrNull { it.first == activeFilter }?.second.orEmpty(),
         ) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,6 +419,7 @@ fun ContextMenuSheet(
                             selected = preset == activeFilter,
                             onClick = { onAction(ContextAction.ApplyFilter(preset)) },
                             label = { Text(label) },
+                            colors = chipColors(MenuColors.Filter),
                             modifier = Modifier.semantics {
                                 contentDescription = "filter_${preset.name.lowercase()}"
                             },
@@ -180,10 +438,88 @@ fun ContextMenuSheet(
                     value = filterIntensity,
                     onValueChange = onIntensityChange,
                     valueRange = 0f..2f,
+                    colors = sliderColors(MenuColors.Filter),
                     modifier = Modifier.semantics { contentDescription = "intensity_slider" },
                 )
             }
+            ResetButton(
+                label = "Filter reset",
+                color = MenuColors.Filter,
+                contentDescription = "filter_reset",
+                onClick = onResetFilter,
+            )
         }
+    }
+}
+
+@Composable
+private fun KeyframeButtons(
+    color: Color,
+    setLabel: String,
+    smoothEnabled: Boolean,
+    setDescription: String,
+    smoothDescription: String,
+    onSet: () -> Unit,
+    onSmooth: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Button(
+            onClick = onSet,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = setDescription },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = color.copy(alpha = 0.28f),
+                contentColor = Color.White,
+            ),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+            Text(setLabel)
+        }
+        Button(
+            onClick = onSmooth,
+            enabled = smoothEnabled,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = smoothDescription },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = color,
+                contentColor = Color(0xFF101114),
+                disabledContainerColor = Color(0xFF25272E),
+                disabledContentColor = Color(0xFF777A84),
+            ),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+            Text("Glätten")
+        }
+    }
+}
+
+@Composable
+private fun ResetButton(
+    label: String,
+    color: Color,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { this.contentDescription = contentDescription },
+        colors = ButtonDefaults.buttonColors(
+            containerColor = color.copy(alpha = 0.18f),
+            contentColor = Color.White,
+        ),
+        shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(label)
     }
 }
 
@@ -209,25 +545,36 @@ private fun QuickActionButton(
     label: String,
     icon: ImageVector,
     active: Boolean,
+    enabled: Boolean = true,
+    accentColor: Color = Color(0xFFB4F06A),
     contentDescription: String,
     onClick: () -> Unit,
 ) {
     val colors = if (active) {
         ButtonDefaults.buttonColors(
-            containerColor = Color(0xFFB4F06A),
+            containerColor = accentColor,
             contentColor = Color(0xFF101114),
+            disabledContainerColor = Color(0xFF252A33),
+            disabledContentColor = Color(0xFF69707E),
         )
     } else {
         ButtonDefaults.buttonColors(
-            containerColor = Color(0xFF2B2D35),
+            containerColor = Color(0xFF242832),
             contentColor = Color.White,
+            disabledContainerColor = Color(0xFF1E222B),
+            disabledContentColor = Color(0xFF69707E),
         )
     }
 
     Button(
         onClick = onClick,
+        enabled = enabled,
         colors = colors,
-        modifier = Modifier.semantics { this.contentDescription = contentDescription },
+        shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .semantics { this.contentDescription = contentDescription },
     ) {
         Icon(icon, contentDescription = null)
         Text(
@@ -241,6 +588,7 @@ private fun QuickActionButton(
 private fun ControlBlock(
     title: String,
     value: String,
+    color: Color,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -251,16 +599,51 @@ private fun ControlBlock(
         ) {
             Text(
                 text = title,
-                color = Color.White,
+                color = color,
                 fontWeight = FontWeight.Medium,
                 fontSize = 14.sp,
             )
             Text(
                 text = value,
-                color = Color(0xFFB9BBC6),
+                color = color.copy(alpha = 0.82f),
                 fontSize = 13.sp,
             )
         }
         content()
     }
+}
+
+@Composable
+private fun sliderColors(color: Color) = SliderDefaults.colors(
+    thumbColor = color,
+    activeTrackColor = color,
+    inactiveTrackColor = color.copy(alpha = 0.24f),
+    activeTickColor = Color(0xFF101114),
+    inactiveTickColor = color.copy(alpha = 0.34f),
+)
+
+@Composable
+private fun chipColors(color: Color) = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = color.copy(alpha = 0.9f),
+    selectedLabelColor = Color(0xFF101114),
+    containerColor = color.copy(alpha = 0.14f),
+    labelColor = Color.White,
+)
+
+@Composable
+private fun actionButtonColors(color: Color) = ButtonDefaults.buttonColors(
+    containerColor = color.copy(alpha = 0.24f),
+    contentColor = Color.White,
+)
+
+private object MenuColors {
+    val History = Color(0xFFE8E8EA)
+    val Preview = Color(0xFFB4F06A)
+    val Trim = Color(0xFFFFD54F)
+    val Zoom = Color(0xFFB26BFF)
+    val Speed = Color(0xFFFF8A3D)
+    val Filter = Color(0xFF55D47A)
+    val Format = Color(0xFF3FC7FF)
+    val Optimize = Color(0xFF2DE2C5)
+    val Stabilize = Color(0xFFFF5C8A)
 }

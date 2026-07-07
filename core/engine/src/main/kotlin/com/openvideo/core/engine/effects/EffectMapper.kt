@@ -1,12 +1,19 @@
 package com.openvideo.core.engine.effects
 
 import android.graphics.Color
+import android.graphics.Matrix
 import android.text.SpannableString
 import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.Crop
+import androidx.media3.effect.MatrixTransformation
+import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbAdjustment
@@ -17,10 +24,16 @@ import com.google.common.collect.ImmutableList
 import com.openvideo.core.model.AspectCrop
 import com.openvideo.core.model.AspectRatio
 import com.openvideo.core.model.ColorFilter
+import com.openvideo.core.model.Easing
 import com.openvideo.core.model.Effect
 import com.openvideo.core.model.FilterPreset
+import com.openvideo.core.model.FloatKeyframe
+import com.openvideo.core.model.NormalizedPoint
+import com.openvideo.core.model.PointKeyframe
+import com.openvideo.core.model.SpeedRamp
 import com.openvideo.core.model.TextEffect
 import com.openvideo.core.model.Zoom
+import androidx.media3.transformer.Effects as TransformerEffects
 import androidx.media3.common.Effect as Media3Effect
 
 @OptIn(UnstableApi::class)
@@ -32,8 +45,27 @@ object EffectMapper {
             is Zoom -> mapZoom(e)
             is ColorFilter -> mapColorFilter(e)
             is TextEffect -> mapText(e)
+            is SpeedRamp -> null
             else -> null
         }
+    }
+
+    fun mapForExport(effects: List<Effect>): MappedEffects {
+        val audioProcessors = mutableListOf<AudioProcessor>()
+        val videoEffects = mutableListOf<Media3Effect>()
+        effects.forEach { effect ->
+            when (effect) {
+                is SpeedRamp -> {
+                    val pair = TransformerEffects.createExperimentalSpeedChangingEffect(
+                        KeyframeSpeedProvider(effect),
+                    )
+                    audioProcessors += pair.first
+                    videoEffects += pair.second
+                }
+                else -> map(listOf(effect)).firstOrNull()?.let(videoEffects::add)
+            }
+        }
+        return MappedEffects(audioProcessors, videoEffects)
     }
 
     private fun mapAspectCrop(c: AspectCrop): Media3Effect? {
@@ -42,15 +74,7 @@ object EffectMapper {
     }
 
     private fun mapZoom(z: Zoom): Media3Effect {
-        val factor = (z.factorKeyframes.firstOrNull()?.value ?: 2f).coerceIn(1f, 5f)
-        val half = 1f / factor
-        val centerX = (z.focusPoint.x * 2f - 1f).coerceIn(-1f + half, 1f - half)
-        val centerY = (1f - 2f * z.focusPoint.y).coerceIn(-1f + half, 1f - half)
-        val left = centerX - half
-        val right = centerX + half
-        val bottom = centerY - half
-        val top = centerY + half
-        return Crop(left, right, bottom, top)
+        return AnimatedZoomTransformation(z)
     }
 
     private fun mapColorFilter(f: ColorFilter): Media3Effect {
@@ -89,9 +113,174 @@ object EffectMapper {
     private fun mapText(t: TextEffect): Media3Effect {
         val spannable = SpannableString(t.text).apply {
             setSpan(ForegroundColorSpan(Color.WHITE), 0, length, 0)
+            setSpan(BackgroundColorSpan(Color.argb(150, 0, 0, 0)), 0, length, 0)
             setSpan(AbsoluteSizeSpan(t.sizeSp, true), 0, length, 0)
         }
-        val overlay: TextureOverlay = TextOverlay.createStaticTextOverlay(spannable)
+        val settings = OverlaySettings.Builder()
+            .setBackgroundFrameAnchor(0f, -0.82f)
+            .setOverlayFrameAnchor(0f, -1f)
+            .build()
+        val overlay: TextureOverlay = object : TextOverlay() {
+            override fun getText(presentationTimeUs: Long): SpannableString =
+                if (presentationTimeUs in t.startMicros..t.endMicros) {
+                    spannable
+                } else {
+                    SpannableString("")
+                }
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
+        }
         return OverlayEffect(ImmutableList.of(overlay))
     }
 }
+
+data class MappedEffects(
+    val audioProcessors: List<AudioProcessor>,
+    val videoEffects: List<Media3Effect>,
+)
+
+private class AnimatedZoomTransformation(
+    zoom: Zoom,
+) : MatrixTransformation {
+    private val startMicros = zoom.startMicros
+    private val endMicros = zoom.endMicros
+    private val fallbackFocus = zoom.focusPoint
+    private val keyframes = zoom.factorKeyframes
+        .ifEmpty { listOf(FloatKeyframe(0L, 2f, Easing.EASE_OUT)) }
+        .sortedBy { it.timeMicros }
+    private val focusKeyframes = zoom.focusKeyframes
+        .ifEmpty { listOf(PointKeyframe(0L, fallbackFocus, Easing.EASE_OUT)) }
+        .sortedBy { it.timeMicros }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size =
+        Size(inputWidth, inputHeight)
+
+    override fun getMatrix(presentationTimeUs: Long): Matrix {
+        if (presentationTimeUs !in startMicros..endMicros) return Matrix()
+        val progress = zoomProgressAt(presentationTimeUs)
+        val factor = zoomFactorAt(presentationTimeUs).coerceIn(1f, 5f)
+        if (factor <= 1.001f) return Matrix()
+
+        val focus = focusAt(presentationTimeUs)
+        val focusX = focus.x.coerceIn(0f, 1f) * 2f - 1f
+        val focusY = 1f - 2f * focus.y.coerceIn(0f, 1f)
+        val half = 1f / factor
+        val centerX = (focusX * progress).coerceIn(-1f + half, 1f - half)
+        val centerY = (focusY * progress).coerceIn(-1f + half, 1f - half)
+        return Matrix().apply {
+            postTranslate(-centerX, -centerY)
+            postScale(factor, factor)
+        }
+    }
+
+    private fun zoomFactorAt(timeMicros: Long): Float {
+        if (keyframes.size == 1) return keyframes.first().value
+        val first = keyframes.first()
+        if (timeMicros <= first.timeMicros) return first.value
+        for (i in 1 until keyframes.size) {
+            val from = keyframes[i - 1]
+            val to = keyframes[i]
+            if (timeMicros <= to.timeMicros) {
+                val span = (to.timeMicros - from.timeMicros).coerceAtLeast(1L).toFloat()
+                val raw = ((timeMicros - from.timeMicros) / span).coerceIn(0f, 1f)
+                val eased = applyEasing(raw, to.easing)
+                return from.value + (to.value - from.value) * eased
+            }
+        }
+        return keyframes.last().value
+    }
+
+    private fun focusAt(timeMicros: Long): NormalizedPoint {
+        if (focusKeyframes.size == 1) return focusKeyframes.first().point
+        val first = focusKeyframes.first()
+        if (timeMicros <= first.timeMicros) return first.point
+        for (i in 1 until focusKeyframes.size) {
+            val from = focusKeyframes[i - 1]
+            val to = focusKeyframes[i]
+            if (timeMicros <= to.timeMicros) {
+                val span = (to.timeMicros - from.timeMicros).coerceAtLeast(1L).toFloat()
+                val raw = ((timeMicros - from.timeMicros) / span).coerceIn(0f, 1f)
+                val eased = applyEasing(raw, to.easing)
+                return NormalizedPoint(
+                    x = (from.point.x + (to.point.x - from.point.x) * eased).coerceIn(0f, 1f),
+                    y = (from.point.y + (to.point.y - from.point.y) * eased).coerceIn(0f, 1f),
+                )
+            }
+        }
+        return focusKeyframes.last().point
+    }
+
+    private fun zoomProgressAt(timeMicros: Long): Float {
+        if (keyframes.size == 1) return 1f
+        val first = keyframes.first()
+        val last = keyframes.last()
+        val span = (last.timeMicros - first.timeMicros).coerceAtLeast(1L).toFloat()
+        val raw = ((timeMicros - first.timeMicros) / span).coerceIn(0f, 1f)
+        return applyEasing(raw, last.easing)
+    }
+
+    private fun applyEasing(value: Float, easing: Easing): Float =
+        when (easing) {
+            Easing.LINEAR -> value
+            Easing.EASE_IN -> value * value
+            Easing.EASE_OUT -> 1f - (1f - value) * (1f - value)
+            Easing.EASE_IN_OUT -> if (value < 0.5f) {
+                2f * value * value
+            } else {
+                1f - ((-2f * value + 2f) * (-2f * value + 2f) / 2f)
+            }
+        }
+}
+
+private class KeyframeSpeedProvider(
+    speedRamp: SpeedRamp,
+) : SpeedProvider {
+    private val startMicros = speedRamp.startMicros.coerceAtLeast(0L)
+    private val endMicros = speedRamp.endMicros
+    private val keyframes = speedRamp.factorKeyframes
+        .ifEmpty { listOf(FloatKeyframe(startMicros, 1f, Easing.LINEAR)) }
+        .sortedBy { it.timeMicros }
+
+    override fun getSpeed(timeUs: Long): Float {
+        if (timeUs < startMicros || timeUs > endMicros) return 1f
+        return speedAt(timeUs).coerceIn(0.25f, 4f)
+    }
+
+    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {
+        if (timeUs < startMicros) return startMicros
+        if (timeUs >= endMicros || keyframes.size <= 1) return C.TIME_UNSET
+        val next = keyframes.firstOrNull { it.timeMicros > timeUs }?.timeMicros ?: return C.TIME_UNSET
+        return minOf(next, timeUs + SPEED_PROVIDER_STEP_MICROS, endMicros)
+    }
+
+    private fun speedAt(timeMicros: Long): Float {
+        if (keyframes.size == 1) return keyframes.first().value
+        val first = keyframes.first()
+        if (timeMicros <= first.timeMicros) return first.value
+        for (i in 1 until keyframes.size) {
+            val from = keyframes[i - 1]
+            val to = keyframes[i]
+            if (timeMicros <= to.timeMicros) {
+                val span = (to.timeMicros - from.timeMicros).coerceAtLeast(1L).toFloat()
+                val raw = ((timeMicros - from.timeMicros) / span).coerceIn(0f, 1f)
+                val eased = applySpeedEasing(raw, to.easing)
+                return from.value + (to.value - from.value) * eased
+            }
+        }
+        return keyframes.last().value
+    }
+}
+
+private const val SPEED_PROVIDER_STEP_MICROS = 33_333L
+
+private fun applySpeedEasing(value: Float, easing: Easing): Float =
+    when (easing) {
+        Easing.LINEAR -> value
+        Easing.EASE_IN -> value * value
+        Easing.EASE_OUT -> 1f - (1f - value) * (1f - value)
+        Easing.EASE_IN_OUT -> if (value < 0.5f) {
+            2f * value * value
+        } else {
+            1f - ((-2f * value + 2f) * (-2f * value + 2f) / 2f)
+        }
+    }

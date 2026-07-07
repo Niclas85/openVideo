@@ -3,12 +3,15 @@ package com.openvideo.feature.editor
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.openvideo.core.engine.EditorEngine
@@ -25,17 +28,22 @@ import com.openvideo.core.model.Effect
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.core.model.FloatKeyframe
 import com.openvideo.core.model.NormalizedPoint
+import com.openvideo.core.model.PointKeyframe
 import com.openvideo.core.model.Project
+import com.openvideo.core.model.SpeedRamp
 import com.openvideo.core.model.TextEffect
 import com.openvideo.core.model.Track
 import com.openvideo.core.model.TrackKind
 import com.openvideo.core.model.Zoom
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,23 +51,90 @@ import java.io.File
 private const val TAG = "EditorVM"
 private const val PREFS = "openvideo"
 private const val KEY_LAST_URI = "last_uri"
+private const val TRACKING_INTERVAL_MS = 160L
+private const val TRACKING_MIN_PLAYHEAD_STEP_MICROS = 80_000L
+private const val TRACKING_MIN_MATCH_SCORE = 0.28f
+private const val FOLLOW_SAMPLE_STEP_MICROS = 300_000L
+private const val FOLLOW_MAX_SAMPLES = 160
+private const val FOLLOW_PREVIEW_INTERVAL_MS = 45L
+private const val TEMPLATE_GRID_SIZE = 9
+private const val TEMPLATE_MAX_AVERAGE_DIFF = 54f
+private const val TEST_VIDEO_ASSET = "people_sample.mp4"
+private const val OPTIMIZE_MAX_SAMPLES = 18
+private const val STABILIZE_MAX_SAMPLES = 120
+private const val STABILIZE_SAMPLE_STEP_MICROS = 450_000L
+private const val PROCESS_OPTIMIZE = "Optimieren"
+private const val PROCESS_STABILIZE = "Stabilisieren"
 
 data class EditorUiState(
     val project: Project? = null,
     val timeline: TimelineState = TimelineState(),
     val selection: Selection? = null,
     val audioMuted: Boolean = false,
+    val previewOriginal: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val zoomFactor: Float = 1f,
+    val zoomKeyframes: List<ValueKeyframe> = emptyList(),
+    val zoomStartMicros: Long = 0L,
     val activeFilter: FilterPreset = FilterPreset.NONE,
     val filterIntensity: Float = 1f,
     val playbackSpeed: Float = 1f,
+    val speedKeyframes: List<ValueKeyframe> = emptyList(),
     val aspectCrop: AspectRatio = AspectRatio.ORIGINAL,
+    val autoOptimizeEnabled: Boolean = false,
+    val stabilizationEnabled: Boolean = false,
     val exporting: Boolean = false,
     val exportError: String? = null,
+    val trimInMicros: Long = 0L,
+    val trimOutMicros: Long = 0L,
     val textOverlay: String? = null,
     val detectedBoxes: List<DetectedBox> = emptyList(),
     val followingBoxIndex: Int? = null,
+    val calculatedFollowKeyframes: List<FollowKeyframe> = emptyList(),
+    val followZoomMultiplier: Float = 1f,
+    val stabilizationKeyframes: List<StabilizationKeyframe> = emptyList(),
+    val trackingQuality: TrackingQuality? = null,
     val detecting: Boolean = false,
+    val processingProgressPercent: Int? = null,
+    val processingLabel: String? = null,
+)
+
+enum class EditorPreset(val displayName: String) {
+    REELS("Reels 9:16"),
+    YOUTUBE("YouTube 16:9"),
+    CINEMATIC("Cinematic"),
+    SMOOTH_FOLLOW("Smooth Follow"),
+    FAST_CUT("Fast Cut"),
+}
+
+enum class TrackingQuality(val displayName: String) {
+    GOOD("Tracking gut"),
+    MEDIUM("Tracking mittel"),
+    UNCERTAIN("Tracking unsicher"),
+}
+
+private data class EditSnapshot(
+    val audioMuted: Boolean,
+    val zoomFactor: Float,
+    val zoomKeyframes: List<ValueKeyframe>,
+    val zoomStartMicros: Long,
+    val activeFilter: FilterPreset,
+    val filterIntensity: Float,
+    val playbackSpeed: Float,
+    val speedKeyframes: List<ValueKeyframe>,
+    val aspectCrop: AspectRatio,
+    val autoOptimizeEnabled: Boolean,
+    val stabilizationEnabled: Boolean,
+    val stabilizationKeyframes: List<StabilizationKeyframe>,
+    val trimInMicros: Long,
+    val trimOutMicros: Long,
+    val textOverlay: String?,
+    val detectedBoxes: List<DetectedBox>,
+    val followingBoxIndex: Int?,
+    val calculatedFollowKeyframes: List<FollowKeyframe>,
+    val followZoomMultiplier: Float,
+    val trackingQuality: TrackingQuality?,
 )
 
 data class TimelineState(
@@ -77,15 +152,57 @@ data class DetectedBox(
     val score: Float = 0f,
 )
 
+data class FollowKeyframe(
+    val playheadMicros: Long,
+    val box: DetectedBox,
+    val zoomFactor: Float,
+)
+
+data class ValueKeyframe(
+    val playheadMicros: Long,
+    val value: Float,
+)
+
+data class StabilizationKeyframe(
+    val playheadMicros: Long,
+    val focusPoint: NormalizedPoint,
+    val zoomFactor: Float,
+    val intensity: Float,
+)
+
+private data class OptimizationResult(
+    val preset: FilterPreset,
+    val intensity: Float,
+)
+
+private data class FrameStats(
+    val brightness: Float,
+    val contrast: Float,
+    val saturation: Float,
+    val warmth: Float,
+)
+
+private data class FrameMotion(
+    val dx: Float,
+    val dy: Float,
+) {
+    val magnitude: Float
+        get() = kotlin.math.sqrt((dx * dx) + (dy * dy))
+}
+
 sealed interface ContextAction {
     data object FollowObject : ContextAction
     data object RemoveAudio : ContextAction
     data class ApplyFilter(val preset: FilterPreset) : ContextAction
     data object AddText : ContextAction
+    data object ExportFrame : ContextAction
+    data object ToggleOptimize : ContextAction
+    data object ToggleStabilize : ContextAction
 }
 
 sealed interface EditorEvent {
     data class ExportFinished(val file: File) : EditorEvent
+    data class FrameExportFinished(val file: File) : EditorEvent
     data class ShowToast(val message: String) : EditorEvent
 }
 
@@ -106,8 +223,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val events: SharedFlow<EditorEvent> = _events
 
     private var lastAppliedEffects: List<Effect> = emptyList()
+    private var trackingJob: Job? = null
+    private var followCalculationJob: Job? = null
+    private var followPreviewJob: Job? = null
+    private var speedPreviewJob: Job? = null
+    private var processingJob: Job? = null
+    private var trackedBox: DetectedBox? = null
+    private var trackedLabel: String = ""
+    private val undoStack = ArrayDeque<EditSnapshot>()
+    private val redoStack = ArrayDeque<EditSnapshot>()
 
     init {
+        engine.playback.player.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.w(TAG, "Player failed to load media", error)
+                    clearCurrentVideo("Video konnte nicht geladen werden")
+                }
+            },
+        )
         Log.d(TAG, "init — detector available: ${detector.isAvailable}")
         prefs.getString(KEY_LAST_URI, null)?.let { lastUriStr ->
             Log.d(TAG, "Restoring last URI: $lastUriStr")
@@ -129,7 +263,117 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         loadUri(uri, persist = true)
     }
 
+    fun undo() {
+        val snapshot = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(_state.value.toSnapshot())
+        restoreSnapshot(snapshot)
+        _events.tryEmit(EditorEvent.ShowToast("Rueckgaengig"))
+    }
+
+    fun redo() {
+        val snapshot = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(_state.value.toSnapshot())
+        restoreSnapshot(snapshot)
+        _events.tryEmit(EditorEvent.ShowToast("Wiederholt"))
+    }
+
+    fun toggleOriginalPreview() {
+        val enabled = !_state.value.previewOriginal
+        _state.update { it.copy(previewOriginal = enabled) }
+        if (enabled) {
+            engine.playback.applyEffects(emptyList())
+        } else {
+            applyEffectsToPreview()
+        }
+        _events.tryEmit(EditorEvent.ShowToast(if (enabled) "Original-Vorschau" else "Bearbeitete Vorschau"))
+    }
+
+    fun applyPreset(preset: EditorPreset) {
+        if (_state.value.project == null) return
+        rememberUndo()
+        when (preset) {
+            EditorPreset.REELS -> {
+                _state.update {
+                    it.copy(
+                        aspectCrop = AspectRatio.RATIO_9_16,
+                        activeFilter = FilterPreset.VIVID,
+                        filterIntensity = 0.75f,
+                    )
+                }
+            }
+            EditorPreset.YOUTUBE -> {
+                _state.update {
+                    it.copy(
+                        aspectCrop = AspectRatio.RATIO_16_9,
+                        activeFilter = FilterPreset.NONE,
+                        filterIntensity = 1f,
+                    )
+                }
+            }
+            EditorPreset.CINEMATIC -> {
+                _state.update {
+                    it.copy(
+                        aspectCrop = AspectRatio.RATIO_21_9,
+                        activeFilter = FilterPreset.VINTAGE,
+                        filterIntensity = 0.7f,
+                        playbackSpeed = 0.9f,
+                    )
+                }
+                engine.playback.player.setPlaybackSpeed(0.9f)
+            }
+            EditorPreset.SMOOTH_FOLLOW -> {
+                _state.update {
+                    it.copy(
+                        stabilizationEnabled = true,
+                        activeFilter = FilterPreset.VIVID,
+                        filterIntensity = 0.55f,
+                    )
+                }
+                if (_state.value.stabilizationKeyframes.isEmpty()) {
+                    calculateStabilization()
+                }
+            }
+            EditorPreset.FAST_CUT -> {
+                val now = currentPlayheadMicros()
+                _state.update {
+                    it.copy(
+                        playbackSpeed = 1.35f,
+                        speedKeyframes = listOf(
+                            ValueKeyframe((now - 600_000L).coerceAtLeast(0L), 1f),
+                            ValueKeyframe(now, 1.35f),
+                            ValueKeyframe(now + 900_000L, 1f),
+                        ),
+                    )
+                }
+                engine.playback.player.setPlaybackSpeed(1.35f)
+            }
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("${preset.displayName} angewendet"))
+    }
+
+    fun loadTestVideo() {
+        val app = getApplication<Application>()
+        val target = File(app.cacheDir, TEST_VIDEO_ASSET)
+        runCatching {
+            if (!target.exists() || target.length() == 0L) {
+                app.assets.open(TEST_VIDEO_ASSET).use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            loadUri(Uri.fromFile(target), persist = false)
+            _events.tryEmit(EditorEvent.ShowToast("Testvideo geladen"))
+        }.onFailure {
+            Log.e(TAG, "Failed to load bundled test video", it)
+            _events.tryEmit(EditorEvent.ShowToast("Testvideo konnte nicht geladen werden"))
+        }
+    }
+
     private fun loadUri(uri: Uri, persist: Boolean) {
+        stopObjectTracking()
+        speedPreviewJob?.cancel()
+        undoStack.clear()
+        redoStack.clear()
         val project = Project(
             name = "Untitled",
             tracks = listOf(
@@ -164,25 +408,132 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 project = project,
                 selection = null,
                 audioMuted = false,
+                previewOriginal = false,
+                canUndo = false,
+                canRedo = false,
                 zoomFactor = 1f,
+                zoomKeyframes = emptyList(),
+                zoomStartMicros = 0L,
                 activeFilter = FilterPreset.NONE,
                 filterIntensity = 1f,
                 playbackSpeed = 1f,
+                speedKeyframes = emptyList(),
                 aspectCrop = AspectRatio.ORIGINAL,
+                autoOptimizeEnabled = false,
+                stabilizationEnabled = false,
+                trimInMicros = 0L,
+                trimOutMicros = 0L,
                 textOverlay = null,
                 detectedBoxes = emptyList(),
                 followingBoxIndex = null,
+                calculatedFollowKeyframes = emptyList(),
+                followZoomMultiplier = 1f,
+                stabilizationKeyframes = emptyList(),
+                trackingQuality = null,
+                processingProgressPercent = null,
+                processingLabel = null,
             )
         }
         applyEffectsToPreview()
+        validateLoadedVideo(uri)
+    }
+
+    private fun validateLoadedVideo(uri: Uri) {
+        viewModelScope.launch {
+            delay(2_500L)
+            val currentUri = _state.value.project?.tracks
+                ?.firstOrNull()
+                ?.clips
+                ?.firstOrNull()
+                ?.sourceUri
+            val exo = engine.playback.player
+            if (currentUri == uri.toString() && exo.duration <= 0L && exo.playbackState == Player.STATE_IDLE) {
+                Log.w(TAG, "Loaded media has no usable duration: $uri")
+                clearCurrentVideo("Video ist nicht verfuegbar")
+            }
+        }
+    }
+
+    private fun clearCurrentVideo(message: String) {
+        stopObjectTracking()
+        speedPreviewJob?.cancel()
+        followCalculationJob?.cancel()
+        followPreviewJob?.cancel()
+        processingJob?.cancel()
+        runCatching {
+            engine.playback.player.stop()
+            engine.playback.player.clearMediaItems()
+        }
+        prefs.edit().remove(KEY_LAST_URI).apply()
+        undoStack.clear()
+        redoStack.clear()
+        lastAppliedEffects = emptyList()
+        _state.value = EditorUiState()
+        _events.tryEmit(EditorEvent.ShowToast(message))
+    }
+
+    private fun rememberUndo() {
+        val snapshot = _state.value.toSnapshot()
+        if (undoStack.lastOrNull() == snapshot) return
+        undoStack.addLast(snapshot)
+        while (undoStack.size > 40) {
+            undoStack.removeFirst()
+        }
+        redoStack.clear()
+        updateHistoryFlags()
+    }
+
+    private fun updateHistoryFlags() {
+        _state.update { it.copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty()) }
+    }
+
+    private fun restoreSnapshot(snapshot: EditSnapshot) {
+        stopObjectTracking()
+        speedPreviewJob?.cancel()
+        _state.update {
+            it.copy(
+                audioMuted = snapshot.audioMuted,
+                previewOriginal = false,
+                zoomFactor = snapshot.zoomFactor,
+                zoomKeyframes = snapshot.zoomKeyframes,
+                zoomStartMicros = snapshot.zoomStartMicros,
+                activeFilter = snapshot.activeFilter,
+                filterIntensity = snapshot.filterIntensity,
+                playbackSpeed = snapshot.playbackSpeed,
+                speedKeyframes = snapshot.speedKeyframes,
+                aspectCrop = snapshot.aspectCrop,
+                autoOptimizeEnabled = snapshot.autoOptimizeEnabled,
+                stabilizationEnabled = snapshot.stabilizationEnabled,
+                stabilizationKeyframes = snapshot.stabilizationKeyframes,
+                trimInMicros = snapshot.trimInMicros,
+                trimOutMicros = snapshot.trimOutMicros,
+                textOverlay = snapshot.textOverlay,
+                detectedBoxes = snapshot.detectedBoxes,
+                followingBoxIndex = snapshot.followingBoxIndex,
+                calculatedFollowKeyframes = snapshot.calculatedFollowKeyframes,
+                followZoomMultiplier = snapshot.followZoomMultiplier,
+                trackingQuality = snapshot.trackingQuality,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        engine.playback.player.volume = if (snapshot.audioMuted) 0f else 1f
+        engine.playback.player.setPlaybackSpeed(snapshot.playbackSpeed)
+        applyTrimToPlayer(snapshot.trimInMicros, snapshot.trimOutMicros)
+        applyEffectsToPreview()
+        updateHistoryFlags()
     }
 
     fun onPreviewTap(point: NormalizedPoint) {
         if (_state.value.project == null) return
+        stopObjectTracking()
         _state.update {
             it.copy(
                 selection = Selection(point),
                 followingBoxIndex = null,
+                calculatedFollowKeyframes = emptyList(),
+                followZoomMultiplier = 1f,
+                zoomStartMicros = currentPlayheadMicros(),
             )
         }
         if (_state.value.zoomFactor > 1.001f) {
@@ -193,16 +544,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun onContextAction(action: ContextAction) {
         when (action) {
             ContextAction.RemoveAudio -> {
+                rememberUndo()
                 val newMuted = !_state.value.audioMuted
                 engine.playback.player.volume = if (newMuted) 0f else 1f
                 _state.update { it.copy(audioMuted = newMuted, selection = null) }
                 applyEffectsToPreview()
             }
             is ContextAction.ApplyFilter -> {
+                rememberUndo()
                 _state.update { it.copy(activeFilter = action.preset, selection = null) }
                 applyEffectsToPreview()
             }
             ContextAction.AddText -> {
+                rememberUndo()
                 _state.update {
                     it.copy(
                         textOverlay = if (it.textOverlay == null) "openVideo" else null,
@@ -212,31 +566,345 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 applyEffectsToPreview()
             }
             ContextAction.FollowObject -> onFollowObject()
+            ContextAction.ExportFrame -> onExportFrame()
+            ContextAction.ToggleOptimize -> toggleOptimize()
+            ContextAction.ToggleStabilize -> toggleStabilize()
         }
     }
 
     fun setZoomFactor(value: Float) {
+        rememberUndo()
         val v = value.coerceIn(1f, 5f)
-        _state.update { it.copy(zoomFactor = v) }
+        val currentState = _state.value
+        val currentFollowFrame = currentState.calculatedFollowKeyframes.followFrameAt(currentPlayheadMicros())
+        if (currentFollowFrame != null) {
+            val baseZoom = currentFollowFrame.zoomFactor.coerceIn(1f, 5f)
+            _state.update {
+                it.copy(
+                    zoomFactor = v,
+                    followZoomMultiplier = (v / baseZoom).coerceIn(0.35f, 2.4f),
+                    zoomStartMicros = currentPlayheadMicros(),
+                )
+            }
+            applyEffectsToPreview()
+            return
+        }
+        _state.update {
+            it.copy(
+                zoomFactor = v,
+                zoomStartMicros = currentPlayheadMicros(),
+                calculatedFollowKeyframes = emptyList(),
+                followZoomMultiplier = 1f,
+            )
+        }
         applyEffectsToPreview()
     }
 
+    fun addZoomKeyframe() {
+        rememberUndo()
+        val value = _state.value.zoomFactor.coerceIn(1f, 5f)
+        val time = currentPlayheadMicros()
+        _state.update {
+            it.copy(
+                zoomKeyframes = it.zoomKeyframes
+                    .upsertValueKeyframe(ValueKeyframe(time, value), minDistanceMicros = 160_000L),
+                zoomStartMicros = 0L,
+                calculatedFollowKeyframes = emptyList(),
+                followZoomMultiplier = 1f,
+            )
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Zoom-Punkt gesetzt"))
+    }
+
+    fun smoothZoomKeyframes() {
+        rememberUndo()
+        _state.update { it.copy(zoomKeyframes = it.zoomKeyframes.smoothedValueKeyframes(1f, 5f)) }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Zoom-Kurve geglaettet"))
+    }
+
     fun setAspectCrop(target: AspectRatio) {
+        rememberUndo()
         _state.update { it.copy(aspectCrop = target) }
         applyEffectsToPreview()
     }
 
     fun setFilterIntensity(value: Float) {
+        rememberUndo()
         val v = value.coerceIn(0f, 2f)
         _state.update { it.copy(filterIntensity = v) }
         applyEffectsToPreview()
     }
 
     fun setSpeed(value: Float) {
+        rememberUndo()
+        speedPreviewJob?.cancel()
+        speedPreviewJob = null
         val v = value.coerceIn(0.25f, 4f)
         engine.playback.player.setPlaybackSpeed(v)
         _state.update { it.copy(playbackSpeed = v) }
         persistEditState(lastAppliedEffects, _state.value)
+    }
+
+    fun addSpeedKeyframe() {
+        rememberUndo()
+        val value = _state.value.playbackSpeed.coerceIn(0.25f, 4f)
+        val time = currentPlayheadMicros()
+        _state.update {
+            it.copy(
+                speedKeyframes = it.speedKeyframes
+                    .upsertValueKeyframe(ValueKeyframe(time, value), minDistanceMicros = 160_000L),
+            )
+        }
+        applyEffectsToPreview()
+        startSpeedKeyframePlayback()
+        _events.tryEmit(EditorEvent.ShowToast("Tempo-Punkt gesetzt"))
+    }
+
+    fun smoothSpeedKeyframes() {
+        rememberUndo()
+        _state.update { it.copy(speedKeyframes = it.speedKeyframes.smoothedValueKeyframes(0.25f, 4f)) }
+        applyEffectsToPreview()
+        startSpeedKeyframePlayback()
+        _events.tryEmit(EditorEvent.ShowToast("Tempo-Kurve geglaettet"))
+    }
+
+    fun resetZoom() {
+        rememberUndo()
+        stopObjectTracking()
+        _state.update {
+            it.copy(
+                zoomFactor = 1f,
+                zoomKeyframes = emptyList(),
+                zoomStartMicros = 0L,
+                selection = null,
+                detectedBoxes = emptyList(),
+                followingBoxIndex = null,
+                calculatedFollowKeyframes = emptyList(),
+                followZoomMultiplier = 1f,
+                stabilizationKeyframes = emptyList(),
+            )
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Zoom zurueckgesetzt"))
+    }
+
+    fun resetSpeed() {
+        rememberUndo()
+        speedPreviewJob?.cancel()
+        engine.playback.player.setPlaybackSpeed(1f)
+        _state.update { it.copy(playbackSpeed = 1f, speedKeyframes = emptyList()) }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Tempo zurueckgesetzt"))
+    }
+
+    fun resetFilter() {
+        rememberUndo()
+        processingJob?.cancel()
+        _state.update {
+            it.copy(
+                activeFilter = FilterPreset.NONE,
+                filterIntensity = 1f,
+                autoOptimizeEnabled = false,
+                processingProgressPercent = null,
+                processingLabel = null,
+            )
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Filter zurueckgesetzt"))
+    }
+
+    fun resetFormat() {
+        rememberUndo()
+        _state.update { it.copy(aspectCrop = AspectRatio.ORIGINAL) }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Format zurueckgesetzt"))
+    }
+
+    private fun toggleOptimize() {
+        if (_state.value.autoOptimizeEnabled) {
+            processingJob?.cancel()
+            _state.update {
+                it.copy(
+                    autoOptimizeEnabled = false,
+                    activeFilter = FilterPreset.NONE,
+                    filterIntensity = 1f,
+                    processingProgressPercent = null,
+                    processingLabel = null,
+                )
+            }
+            applyEffectsToPreview()
+            _events.tryEmit(EditorEvent.ShowToast("Optimieren aus"))
+            return
+        }
+        rememberUndo()
+        calculateOptimization()
+    }
+
+    private fun toggleStabilize() {
+        if (_state.value.stabilizationEnabled) {
+            rememberUndo()
+            processingJob?.cancel()
+            _state.update {
+                it.copy(
+                    stabilizationEnabled = false,
+                    stabilizationKeyframes = emptyList(),
+                    processingProgressPercent = null,
+                    processingLabel = null,
+                )
+            }
+            applyEffectsToPreview()
+            _events.tryEmit(EditorEvent.ShowToast("Stabilisieren aus"))
+            return
+        }
+        rememberUndo()
+        calculateStabilization()
+    }
+
+    private fun calculateOptimization() {
+        val uri = sourceUri() ?: return
+        processingJob?.cancel()
+        val app = getApplication<Application>()
+        val job = viewModelScope.launch {
+            try {
+                val sampleTimes = analysisSampleTimes(
+                    startMicros = _state.value.trimInMicros,
+                    endMicros = _state.value.trimOutMicros.takeIf { it > _state.value.trimInMicros }
+                        ?: currentDurationMicros(),
+                    maxSamples = OPTIMIZE_MAX_SAMPLES,
+                )
+                _state.update {
+                    it.copy(
+                        autoOptimizeEnabled = true,
+                        processingProgressPercent = 0,
+                        processingLabel = PROCESS_OPTIMIZE,
+                    )
+                }
+                _events.tryEmit(EditorEvent.ShowToast("Optimiere Video..."))
+                val result = withContext(Dispatchers.IO) {
+                    analyzeOptimization(app, uri, sampleTimes) { percent ->
+                        _state.update { current ->
+                            current.copy(processingProgressPercent = percent.coerceIn(0, 100))
+                        }
+                    }
+                }
+                if (!isActive) return@launch
+                _state.update {
+                    it.copy(
+                        autoOptimizeEnabled = true,
+                        activeFilter = result.preset,
+                        filterIntensity = result.intensity,
+                        processingProgressPercent = null,
+                        processingLabel = null,
+                    )
+                }
+                applyEffectsToPreview()
+                _events.tryEmit(EditorEvent.ShowToast("Optimieren fertig"))
+            } catch (t: Throwable) {
+                if (!isActive) return@launch
+                Log.e(TAG, "Optimization failed", t)
+                _state.update {
+                    it.copy(
+                        autoOptimizeEnabled = false,
+                        processingProgressPercent = null,
+                        processingLabel = null,
+                    )
+                }
+                _events.tryEmit(EditorEvent.ShowToast("Optimieren fehlgeschlagen"))
+            } finally {
+                if (processingJob === coroutineContext[Job]) {
+                    processingJob = null
+                }
+            }
+        }
+        processingJob = job
+    }
+
+    private fun calculateStabilization() {
+        val uri = sourceUri() ?: return
+        processingJob?.cancel()
+        val app = getApplication<Application>()
+        val job = viewModelScope.launch {
+            try {
+                val sampleTimes = stabilizationSampleTimes(
+                    startMicros = _state.value.trimInMicros,
+                    endMicros = _state.value.trimOutMicros.takeIf { it > _state.value.trimInMicros }
+                        ?: currentDurationMicros(),
+                )
+                _state.update {
+                    it.copy(
+                        stabilizationEnabled = true,
+                        stabilizationKeyframes = emptyList(),
+                        processingProgressPercent = 0,
+                        processingLabel = PROCESS_STABILIZE,
+                    )
+                }
+                _events.tryEmit(EditorEvent.ShowToast("Stabilisiere Video..."))
+                val keyframes = withContext(Dispatchers.IO) {
+                    buildStabilizationKeyframes(app, uri, sampleTimes, _state.value.trimInMicros) { percent ->
+                        _state.update { current ->
+                            current.copy(processingProgressPercent = percent.coerceIn(0, 100))
+                        }
+                    }
+                }
+                if (!isActive) return@launch
+                _state.update {
+                    it.copy(
+                        stabilizationEnabled = true,
+                        stabilizationKeyframes = keyframes,
+                        processingProgressPercent = null,
+                        processingLabel = null,
+                    )
+                }
+                applyEffectsToPreview()
+                _events.tryEmit(
+                    EditorEvent.ShowToast(
+                        if (keyframes.size > 1) "Stabilisieren fertig (${keyframes.size} Punkte)" else "Stabilisieren aktiv",
+                    ),
+                )
+            } catch (t: Throwable) {
+                if (!isActive) return@launch
+                Log.e(TAG, "Stabilization failed", t)
+                _state.update {
+                    it.copy(
+                        stabilizationEnabled = false,
+                        stabilizationKeyframes = emptyList(),
+                        processingProgressPercent = null,
+                        processingLabel = null,
+                    )
+                }
+                _events.tryEmit(EditorEvent.ShowToast("Stabilisieren fehlgeschlagen"))
+            } finally {
+                if (processingJob === coroutineContext[Job]) {
+                    processingJob = null
+                }
+            }
+        }
+        processingJob = job
+    }
+
+    fun markTrimIn() {
+        val durationMicros = currentDurationMicros()
+        val positionMicros = currentSourceMicros().coerceIn(0L, durationMicros)
+        val currentOut = _state.value.trimOutMicros.takeIf { it > 0L } ?: durationMicros
+        val trimIn = positionMicros.coerceAtMost((currentOut - 500_000L).coerceAtLeast(0L))
+        updateTrim(trimIn, currentOut.takeIf { it < durationMicros } ?: 0L)
+        _events.tryEmit(EditorEvent.ShowToast("Start gesetzt: ${formatMicros(trimIn)}"))
+    }
+
+    fun markTrimOut() {
+        val durationMicros = currentDurationMicros()
+        val positionMicros = currentSourceMicros().coerceIn(0L, durationMicros)
+        val trimIn = _state.value.trimInMicros
+        val trimOut = positionMicros.coerceAtLeast(trimIn + 500_000L).coerceAtMost(durationMicros)
+        updateTrim(trimIn, trimOut)
+        _events.tryEmit(EditorEvent.ShowToast("Ende gesetzt: ${formatMicros(trimOut)}"))
+    }
+
+    fun clearTrim() {
+        updateTrim(0L, 0L)
+        _events.tryEmit(EditorEvent.ShowToast("Schnitt zurueckgesetzt"))
     }
 
     fun clearTextOverlay() {
@@ -245,17 +913,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun onFollowObject() {
-        val project = _state.value.project ?: return
-        val sourceUri = project.tracks.firstOrNull()
-            ?.clips?.firstOrNull()?.sourceUri ?: return
+        val sourceUri = sourceUri() ?: return
 
         if (_state.value.detectedBoxes.isNotEmpty()) {
             Log.d(TAG, "Follow OFF — clearing detections")
+            stopObjectTracking()
             _state.update {
                 it.copy(
                     followingBoxIndex = null,
                     detectedBoxes = emptyList(),
                     selection = null,
+                    calculatedFollowKeyframes = emptyList(),
+                    followZoomMultiplier = 1f,
                 )
             }
             applyEffectsToPreview()
@@ -270,26 +939,39 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            _state.update { it.copy(detecting = true, selection = null) }
+            _state.update {
+                it.copy(
+                    detecting = true,
+                    processingProgressPercent = 0,
+                    processingLabel = "Folgen",
+                    selection = null,
+                )
+            }
             _events.tryEmit(EditorEvent.ShowToast("Erkenne Objekte im aktuellen Frame…"))
-            val currentMicros = engine.playback.player.currentPosition * 1_000L
+            val currentMicros = currentSourceMicros()
             val app = getApplication<Application>()
             val boxes = withContext(Dispatchers.IO) {
-                val bmp = FrameGrabber.grab(app, Uri.parse(sourceUri), currentMicros)
+                val bmp = FrameGrabber.grab(app, sourceUri, currentMicros)
                 if (bmp == null) {
                     Log.w(TAG, "Frame grab returned null")
                     return@withContext emptyList()
                 }
-                Log.d(TAG, "Grabbed frame ${bmp.width}x${bmp.height} at ${currentMicros}us")
-                val detected = detector.detect(bmp)
-                Log.d(TAG, "Detected ${detected.size} objects: ${detected.map { "${it.label}=${it.score}" }}")
-                detected.map { d ->
-                    DetectedBox(d.left, d.top, d.right, d.bottom, d.label, d.score)
+                try {
+                    Log.d(TAG, "Grabbed frame ${bmp.width}x${bmp.height} at ${currentMicros}us")
+                    val detected = detector.detect(bmp)
+                    Log.d(TAG, "Detected ${detected.size} objects: ${detected.map { "${it.label}=${it.score}" }}")
+                    detected.map { d ->
+                        DetectedBox(d.left, d.top, d.right, d.bottom, d.label, d.score)
+                    }
+                } finally {
+                    bmp.recycle()
                 }
-            }
+            }.rankForSelection(_state.value.selection?.focusPoint)
             _state.update {
                 it.copy(
                     detecting = false,
+                    processingProgressPercent = null,
+                    processingLabel = null,
                     detectedBoxes = boxes,
                     followingBoxIndex = null,
                 )
@@ -308,31 +990,47 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (index < 0 || index >= boxes.size) return
         val box = boxes[index]
         Log.d(TAG, "Detection tap: index=$index label=${box.label}")
+        rememberUndo()
         _state.update {
             it.copy(
                 followingBoxIndex = index,
                 selection = Selection(box.centerPoint()),
-                zoomFactor = it.zoomFactor.coerceAtLeast(box.recommendedZoomFactor()),
+                zoomFactor = box.recommendedFollowZoomFactor(),
+                zoomStartMicros = 0L,
+                calculatedFollowKeyframes = emptyList(),
+                followZoomMultiplier = 1f,
             )
         }
-        _events.tryEmit(EditorEvent.ShowToast("Zentriert: ${box.label.ifBlank { "Objekt" }}"))
+        _events.tryEmit(EditorEvent.ShowToast("Berechne Folgen: ${box.label.ifBlank { "Objekt" }}"))
         applyEffectsToPreview()
+        calculateObjectFollowPath(box)
     }
 
     fun togglePlayPause() {
         val p = engine.playback.player
-        if (p.isPlaying) p.pause() else p.play()
+        if (p.isPlaying) {
+            p.pause()
+            speedPreviewJob?.cancel()
+            speedPreviewJob = null
+        } else {
+            p.play()
+            startSpeedKeyframePlayback()
+        }
     }
 
-    fun onExport() {
+    fun onExport(fileName: String? = null) {
         val project = _state.value.project ?: return
+        val safeName = fileName.toSafeExportFileName()
         val output = File(
             getApplication<Application>().cacheDir,
-            "export_${System.currentTimeMillis()}.mp4",
+            safeName,
         )
         viewModelScope.launch {
             _state.update { it.copy(exporting = true, exportError = null) }
             try {
+                if (output.exists()) {
+                    output.delete()
+                }
                 engine.exporter.export(
                     project = project,
                     outputPath = output.absolutePath,
@@ -348,6 +1046,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun onExportFrame() {
+        val sourceUri = sourceUri() ?: return
+        val app = getApplication<Application>()
+        val frameMicros = currentSourceMicros()
+        val output = File(app.cacheDir, "frame_${System.currentTimeMillis()}.png")
+        viewModelScope.launch {
+            try {
+                val success = withContext(Dispatchers.IO) {
+                    val bitmap = FrameGrabber.grab(app, sourceUri, frameMicros) ?: return@withContext false
+                    try {
+                        output.outputStream().use { stream ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+                if (success) {
+                    _events.tryEmit(EditorEvent.FrameExportFinished(output))
+                    _events.tryEmit(EditorEvent.ShowToast("Frame exportiert"))
+                } else {
+                    _events.tryEmit(EditorEvent.ShowToast("Frame konnte nicht gelesen werden"))
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Frame export failed", t)
+                _events.tryEmit(EditorEvent.ShowToast("Frame-Export fehlgeschlagen: ${t.message}"))
+            }
+        }
+    }
+
     fun onSaveProject() {
         val project = _state.value.project ?: return
         viewModelScope.launch {
@@ -358,6 +1086,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun applyEffectsToPreview() {
         val s = _state.value
+        if (s.previewOriginal) {
+            val effects = emptyList<Effect>()
+            if (effects != lastAppliedEffects) {
+                lastAppliedEffects = effects
+                engine.playback.applyEffects(effects)
+            }
+            return
+        }
         val focus = s.selection?.focusPoint ?: NormalizedPoint(0.5f, 0.5f)
         val effects = buildList<Effect> {
             if (s.audioMuted) {
@@ -366,11 +1102,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (s.aspectCrop != AspectRatio.ORIGINAL) {
                 add(makeAspect(s.aspectCrop))
             }
+            if (s.stabilizationEnabled && s.stabilizationKeyframes.isNotEmpty()) {
+                add(makeStabilizationZoom(s.stabilizationKeyframes))
+            }
             val followBox = s.followingBoxIndex?.let { s.detectedBoxes.getOrNull(it) }
-            if (followBox != null) {
+            if (s.calculatedFollowKeyframes.isNotEmpty()) {
+                add(makeCalculatedFollowZoom(s.calculatedFollowKeyframes, s.followZoomMultiplier))
+            } else if (followBox != null) {
                 add(makeFollowZoom(followBox, s.zoomFactor))
+            } else if (s.zoomKeyframes.isNotEmpty()) {
+                add(makeZoomCurve(focus, s.zoomKeyframes))
             } else if (s.zoomFactor > 1.001f) {
-                add(makeZoom(focus, s.zoomFactor))
+                add(makeZoom(focus, s.zoomFactor, s.zoomStartMicros))
+            }
+            if (s.speedKeyframes.isNotEmpty()) {
+                add(makeSpeedRamp(s.speedKeyframes))
             }
             if (s.activeFilter != FilterPreset.NONE) {
                 add(makeFilter(s.activeFilter, s.filterIntensity))
@@ -404,27 +1150,172 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(project = project.copy(tracks = tracks)) }
     }
 
+    private fun updateTrim(trimInMicros: Long, trimOutMicros: Long) {
+        rememberUndo()
+        stopObjectTracking()
+        speedPreviewJob?.cancel()
+        val project = _state.value.project ?: return
+        val durationMicros = currentDurationMicros()
+        val safeIn = trimInMicros.coerceIn(0L, durationMicros)
+        val safeOut = trimOutMicros
+            .takeIf { it > 0L }
+            ?.coerceIn(safeIn + 500_000L, durationMicros)
+            ?: 0L
+        val updated = project.updateFirstClip { clip ->
+            clip.copy(sourceInMicros = safeIn, sourceOutMicros = safeOut)
+        }
+        _state.update {
+            it.copy(
+                project = updated,
+                trimInMicros = safeIn,
+                trimOutMicros = safeOut,
+                detectedBoxes = emptyList(),
+                followingBoxIndex = null,
+                calculatedFollowKeyframes = emptyList(),
+                followZoomMultiplier = 1f,
+                stabilizationKeyframes = emptyList(),
+                zoomKeyframes = emptyList(),
+                speedKeyframes = emptyList(),
+                selection = null,
+                zoomStartMicros = 0L,
+            )
+        }
+        applyTrimToPlayer(safeIn, safeOut)
+        applyEffectsToPreview()
+    }
+
+    private fun applyTrimToPlayer(trimInMicros: Long, trimOutMicros: Long) {
+        val uri = sourceUri() ?: return
+        val wasPlaying = engine.playback.player.isPlaying
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setClipStartPositionMs(trimInMicros / 1_000L)
+            .apply {
+                if (trimOutMicros > trimInMicros) {
+                    setClipEndPositionMs(trimOutMicros / 1_000L)
+                }
+            }
+            .build()
+        engine.playback.player.setMediaItem(mediaItem, 0L)
+        engine.playback.player.prepare()
+        engine.playback.player.playWhenReady = wasPlaying
+    }
+
     private fun makeAspect(target: AspectRatio): Effect = AspectCrop(
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         target = target,
     )
 
-    private fun makeZoom(point: NormalizedPoint, factor: Float): Effect = Zoom(
+    private fun makeZoom(
+        point: NormalizedPoint,
+        factor: Float,
+        startMicros: Long,
+    ): Effect = Zoom(
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         focusPoint = point,
-        factorKeyframes = listOf(FloatKeyframe(0L, factor, Easing.LINEAR)),
+        factorKeyframes = zoomKeyframes(factor, startMicros),
     )
 
-    private fun makeFollowZoom(box: DetectedBox, factor: Float): Effect = Zoom(
+    private fun makeFollowZoom(
+        box: DetectedBox,
+        factor: Float,
+    ): Effect = Zoom(
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         focusPoint = box.centerPoint(),
-        factorKeyframes = listOf(
-            FloatKeyframe(0L, factor.coerceAtLeast(box.recommendedZoomFactor()), Easing.LINEAR),
-        ),
+        factorKeyframes = immediateZoomKeyframes(factor),
     )
+
+    private fun makeZoomCurve(
+        point: NormalizedPoint,
+        keyframes: List<ValueKeyframe>,
+    ): Effect = Zoom(
+        startMicros = 0L,
+        endMicros = Long.MAX_VALUE,
+        focusPoint = point,
+        factorKeyframes = keyframes
+            .sortedBy { it.playheadMicros }
+            .map {
+                FloatKeyframe(
+                    timeMicros = it.playheadMicros,
+                    value = it.value.coerceIn(1f, 5f),
+                    easing = Easing.EASE_IN_OUT,
+                )
+            },
+    )
+
+    private fun makeSpeedRamp(keyframes: List<ValueKeyframe>): Effect = SpeedRamp(
+        startMicros = 0L,
+        endMicros = Long.MAX_VALUE,
+        factorKeyframes = keyframes
+            .sortedBy { it.playheadMicros }
+            .map {
+                FloatKeyframe(
+                    timeMicros = it.playheadMicros,
+                    value = it.value.coerceIn(0.25f, 4f),
+                    easing = Easing.EASE_IN_OUT,
+                )
+            },
+    )
+
+    private fun makeCalculatedFollowZoom(
+        keyframes: List<FollowKeyframe>,
+        zoomMultiplier: Float,
+    ): Effect {
+        val clean = keyframes
+            .sortedBy { it.playheadMicros }
+            .distinctBy { it.playheadMicros }
+        val first = clean.firstOrNull()
+        val safeMultiplier = zoomMultiplier.coerceIn(0.35f, 2.4f)
+        val fallbackZoom = ((first?.zoomFactor ?: 1f) * safeMultiplier).coerceIn(1f, 5f)
+        return Zoom(
+            startMicros = 0L,
+            endMicros = Long.MAX_VALUE,
+            focusPoint = first?.box?.centerPoint() ?: NormalizedPoint(0.5f, 0.5f),
+            factorKeyframes = clean.map { keyframe ->
+                FloatKeyframe(
+                    timeMicros = keyframe.playheadMicros,
+                    value = (keyframe.zoomFactor * safeMultiplier).coerceIn(1f, 5f),
+                    easing = Easing.EASE_IN_OUT,
+                )
+            }.ifEmpty { immediateZoomKeyframes(fallbackZoom) },
+            focusKeyframes = clean.map { keyframe ->
+                PointKeyframe(
+                    timeMicros = keyframe.playheadMicros,
+                    point = keyframe.box.centerPoint(),
+                    easing = Easing.EASE_IN_OUT,
+                )
+            },
+        )
+    }
+
+    private fun makeStabilizationZoom(keyframes: List<StabilizationKeyframe>): Effect {
+        val clean = keyframes
+            .sortedBy { it.playheadMicros }
+            .distinctBy { it.playheadMicros }
+        val first = clean.firstOrNull()
+        return Zoom(
+            startMicros = 0L,
+            endMicros = Long.MAX_VALUE,
+            focusPoint = first?.focusPoint ?: NormalizedPoint(0.5f, 0.5f),
+            factorKeyframes = clean.map { keyframe ->
+                FloatKeyframe(
+                    timeMicros = keyframe.playheadMicros,
+                    value = keyframe.zoomFactor.coerceIn(1f, 1.45f),
+                    easing = Easing.EASE_IN_OUT,
+                )
+            }.ifEmpty { immediateZoomKeyframes(1.12f) },
+            focusKeyframes = clean.map { keyframe ->
+                PointKeyframe(
+                    timeMicros = keyframe.playheadMicros,
+                    point = keyframe.focusPoint,
+                    easing = Easing.EASE_IN_OUT,
+                )
+            },
+        )
+    }
 
     private fun makeFilter(preset: FilterPreset, intensity: Float): Effect = ColorFilter(
         startMicros = 0L,
@@ -439,13 +1330,420 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         text = text,
     )
 
+    private fun sourceUri(): Uri? =
+        _state.value.project
+            ?.tracks
+            ?.firstOrNull()
+            ?.clips
+            ?.firstOrNull()
+            ?.sourceUri
+            ?.let(Uri::parse)
+
+    private fun stopObjectTracking() {
+        trackingJob?.cancel()
+        followCalculationJob?.cancel()
+        followPreviewJob?.cancel()
+        processingJob?.cancel()
+        trackingJob = null
+        followCalculationJob = null
+        followPreviewJob = null
+        processingJob = null
+        trackedBox = null
+        trackedLabel = ""
+    }
+
+    private fun calculateObjectFollowPath(initialBox: DetectedBox) {
+        val uri = sourceUri() ?: return
+        followCalculationJob?.cancel()
+        trackingJob?.cancel()
+        trackingJob = null
+        trackedBox = initialBox
+        trackedLabel = initialBox.label
+
+        val app = getApplication<Application>()
+        val job = viewModelScope.launch {
+            try {
+                val startMicros = currentSourceMicros()
+                val stateAtStart = _state.value
+                val trimIn = stateAtStart.trimInMicros
+                val durationMicros = currentDurationMicros()
+                val endMicros = stateAtStart.trimOutMicros
+                    .takeIf { it > startMicros }
+                    ?: durationMicros
+                val sampleTimes = followSampleTimes(startMicros, endMicros)
+
+                _state.update {
+                    it.copy(
+                        detecting = true,
+                        processingProgressPercent = 0,
+                        processingLabel = "Folgen",
+                        followingBoxIndex = 0,
+                        detectedBoxes = listOf(initialBox),
+                        selection = Selection(initialBox.centerPoint()),
+                    )
+                }
+
+                val result = withContext(Dispatchers.IO) {
+                    buildFollowKeyframes(
+                        app = app,
+                        uri = uri,
+                        sampleTimes = sampleTimes,
+                        trimInMicros = trimIn,
+                        initialBox = initialBox,
+                        onProgress = { percent ->
+                            _state.update { current ->
+                                current.copy(processingProgressPercent = percent.coerceIn(0, 100))
+                            }
+                        },
+                    )
+                }
+
+                if (!isActive) return@launch
+                val previewFrame = result.followFrameAt(currentPlayheadMicros())
+                val previewBox = previewFrame?.box ?: initialBox
+                val zoom = previewFrame?.zoomFactor ?: initialBox.recommendedFollowZoomFactor()
+                val quality = result.trackingQuality()
+                trackedBox = previewBox
+                _state.update {
+                    it.copy(
+                        detecting = false,
+                        processingProgressPercent = null,
+                        processingLabel = null,
+                        detectedBoxes = listOf(previewBox),
+                        followingBoxIndex = 0,
+                        selection = Selection(previewBox.centerPoint()),
+                        zoomFactor = zoom,
+                        followZoomMultiplier = 1f,
+                        zoomStartMicros = 0L,
+                        calculatedFollowKeyframes = result,
+                        trackingQuality = quality,
+                    )
+                }
+                applyEffectsToPreview()
+                _events.tryEmit(
+                    EditorEvent.ShowToast(
+                        if (result.size > 1) "Folgen berechnet: ${quality.displayName}" else "Folgen gestartet",
+                    ),
+                )
+                startFollowPreviewPlayback()
+            } catch (t: Throwable) {
+                if (!isActive) return@launch
+                Log.e(TAG, "Follow calculation failed", t)
+                _state.update { it.copy(detecting = false, processingProgressPercent = null, processingLabel = null) }
+                _events.tryEmit(EditorEvent.ShowToast("Folgen konnte nicht berechnet werden"))
+            } finally {
+                if (followCalculationJob === coroutineContext[Job]) {
+                    followCalculationJob = null
+                }
+            }
+        }
+        followCalculationJob = job
+    }
+
+    private fun startFollowPreviewPlayback() {
+        followPreviewJob?.cancel()
+        val job = viewModelScope.launch {
+            while (isActive) {
+                val state = _state.value
+                val frame = state.calculatedFollowKeyframes.followFrameAt(currentPlayheadMicros())
+                if (frame == null || state.followingBoxIndex == null) {
+                    break
+                }
+                val currentBox = state.detectedBoxes.firstOrNull()
+                val boxChanged = currentBox == null || currentBox.centerPoint().distanceTo(frame.box.centerPoint()) > 0.01f
+                val adjustedZoom = (frame.zoomFactor * state.followZoomMultiplier).coerceIn(1f, 5f)
+                val zoomChanged = kotlin.math.abs(state.zoomFactor - adjustedZoom) > 0.015f
+                if (boxChanged || zoomChanged) {
+                    _state.update {
+                        it.copy(
+                            detectedBoxes = listOf(frame.box),
+                            followingBoxIndex = 0,
+                            selection = Selection(frame.box.centerPoint()),
+                            zoomFactor = adjustedZoom,
+                            zoomStartMicros = 0L,
+                        )
+                    }
+                }
+                delay(FOLLOW_PREVIEW_INTERVAL_MS)
+            }
+            if (followPreviewJob === coroutineContext[Job]) {
+                followPreviewJob = null
+            }
+        }
+        followPreviewJob = job
+    }
+
+    private fun startSpeedKeyframePlayback() {
+        speedPreviewJob?.cancel()
+        if (_state.value.speedKeyframes.isEmpty()) return
+        val job = viewModelScope.launch {
+            while (isActive) {
+                val keyframes = _state.value.speedKeyframes
+                if (keyframes.isEmpty()) break
+                if (!engine.playback.player.isPlaying) {
+                    delay(120L)
+                    continue
+                }
+                val speed = keyframes.valueAt(currentPlayheadMicros(), default = _state.value.playbackSpeed)
+                    .coerceIn(0.25f, 4f)
+                if (kotlin.math.abs(engine.playback.player.playbackParameters.speed - speed) > 0.015f) {
+                    engine.playback.player.setPlaybackSpeed(speed)
+                    _state.update { it.copy(playbackSpeed = speed) }
+                }
+                delay(80L)
+            }
+            if (speedPreviewJob === coroutineContext[Job]) {
+                speedPreviewJob = null
+            }
+        }
+        speedPreviewJob = job
+    }
+
+    private fun followSampleTimes(startMicros: Long, endMicros: Long): List<Long> {
+        val safeStart = startMicros.coerceAtLeast(0L)
+        val safeEnd = endMicros.coerceAtLeast(safeStart)
+        val samples = mutableListOf<Long>()
+        var time = safeStart
+        while (time <= safeEnd && samples.size < FOLLOW_MAX_SAMPLES) {
+            samples += time
+            time += FOLLOW_SAMPLE_STEP_MICROS
+        }
+        if (samples.isEmpty() || samples.last() < safeEnd && samples.size < FOLLOW_MAX_SAMPLES) {
+            samples += safeEnd
+        }
+        return samples.distinct()
+    }
+
+    private fun buildFollowKeyframes(
+        app: Application,
+        uri: Uri,
+        sampleTimes: List<Long>,
+        trimInMicros: Long,
+        initialBox: DetectedBox,
+        onProgress: (Int) -> Unit,
+    ): List<FollowKeyframe> {
+        var previousFrame: Bitmap? = sampleTimes.firstOrNull()
+            ?.let { FrameGrabber.grab(app, uri, it) }
+        val trackedBoxes = mutableListOf(
+            (sampleTimes.firstOrNull() ?: trimInMicros) to initialBox,
+        )
+        var previous = initialBox
+        try {
+            val workSamples = sampleTimes.drop(1)
+            val totalWork = workSamples.size.coerceAtLeast(1)
+            workSamples.forEachIndexed { index, sampleMicros ->
+                val frame = FrameGrabber.grab(app, uri, sampleMicros)
+                val candidates = frame?.let(::detectBoxes).orEmpty()
+                val detected = candidates.bestFollowMatch(previous, trackedLabel)
+                val template = frame?.let { current ->
+                    previousFrame?.let { last -> trackBoxByTemplate(last, current, previous) }
+                }
+                val rawNext = chooseFollowBox(previous, detected, template)
+                val next = previous.smoothTowards(rawNext, alpha = 0.82f)
+                if (frame != null) {
+                    previousFrame?.recycle()
+                    previousFrame = frame
+                }
+                previous = next
+                trackedBoxes += sampleMicros to next
+                Log.d(
+                    TAG,
+                    "follow sample=${formatMicros(sampleMicros - trimInMicros)} " +
+                        "center=${next.centerPoint()} rawZoom=${next.recommendedFollowZoomFactor()} " +
+                        "detected=${detected != null} template=${template != null}",
+                )
+                onProgress((((index + 1).toFloat() / totalWork) * 92f).toInt())
+            }
+        } finally {
+            previousFrame?.recycle()
+        }
+
+        onProgress(96)
+        val keyframes = trackedBoxes
+            .map { (sampleMicros, box) ->
+                FollowKeyframe(
+                    playheadMicros = (sampleMicros - trimInMicros).coerceAtLeast(0L),
+                    box = box,
+                    zoomFactor = box.recommendedFollowZoomFactor(),
+                )
+            }
+            .distinctBy { it.playheadMicros }
+            .smoothedForMotion()
+        onProgress(100)
+        return keyframes
+    }
+
+    private fun grabDetections(app: Application, uri: Uri, frameMicros: Long): List<DetectedBox> {
+        val bmp = FrameGrabber.grab(app, uri, frameMicros) ?: return emptyList()
+        return try {
+            detectBoxes(bmp)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun detectBoxes(bitmap: Bitmap): List<DetectedBox> =
+        detector.detect(bitmap).map { d ->
+            DetectedBox(d.left, d.top, d.right, d.bottom, d.label, d.score)
+        }
+
+    private fun startObjectTracking(initialBox: DetectedBox) {
+        val uri = sourceUri() ?: return
+        stopObjectTracking()
+        trackedBox = initialBox
+        trackedLabel = initialBox.label
+
+        val app = getApplication<Application>()
+        val job = viewModelScope.launch {
+            var lastAnalyzedMicros = Long.MIN_VALUE
+            try {
+                while (isActive) {
+                    delay(TRACKING_INTERVAL_MS)
+                    val state = _state.value
+                    if (state.project == null || state.followingBoxIndex == null) break
+
+                    val previous = trackedBox ?: continue
+                    val currentMicros = currentSourceMicros()
+                    val isSameFrame = kotlin.math.abs(currentMicros - lastAnalyzedMicros) <
+                        TRACKING_MIN_PLAYHEAD_STEP_MICROS
+                    if (!engine.playback.player.isPlaying && isSameFrame) continue
+                    lastAnalyzedMicros = currentMicros
+
+                    val candidates = withContext(Dispatchers.IO) {
+                        val bmp = FrameGrabber.grab(app, uri, currentMicros) ?: return@withContext emptyList()
+                        try {
+                            detector.detect(bmp).map { d ->
+                                DetectedBox(d.left, d.top, d.right, d.bottom, d.label, d.score)
+                            }
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+
+                    val best = candidates.bestTrackingMatch(previous, trackedLabel) ?: continue
+                    val smoothed = previous.smoothTowards(best)
+                    val followZoom = state.zoomFactor.smoothZoomTowards(smoothed.recommendedFollowZoomFactor())
+                    trackedBox = smoothed
+
+                    _state.update {
+                        it.copy(
+                            detectedBoxes = buildList {
+                                add(smoothed)
+                                addAll(candidates.filterNot { candidate -> candidate.overlapsSameDetection(best) })
+                            },
+                            followingBoxIndex = 0,
+                            selection = Selection(smoothed.centerPoint()),
+                            zoomFactor = followZoom,
+                            zoomStartMicros = 0L,
+                        )
+                    }
+                    applyEffectsToPreview()
+                }
+            } finally {
+                if (trackingJob === coroutineContext[Job]) {
+                    trackingJob = null
+                    trackedBox = null
+                    trackedLabel = ""
+                }
+            }
+        }
+        trackingJob = job
+    }
+
     override fun onCleared() {
         Log.d(TAG, "onCleared")
+        stopObjectTracking()
+        processingJob?.cancel()
         detector.close()
         engine.release()
         super.onCleared()
     }
+
+    private fun currentPlayheadMicros(): Long =
+        engine.playback.player.currentPosition.coerceAtLeast(0L) * 1_000L
+
+    private fun currentSourceMicros(): Long =
+        _state.value.trimInMicros + currentPlayheadMicros()
+
+    private fun currentDurationMicros(): Long =
+        (engine.playback.player.duration.takeIf { it > 0L } ?: 0L) * 1_000L +
+            _state.value.trimInMicros
 }
+
+private fun Project.updateFirstClip(update: (Clip) -> Clip): Project =
+    copy(
+        tracks = tracks.mapIndexed { trackIndex, track ->
+            if (trackIndex != 0) {
+                track
+            } else {
+                track.copy(
+                    clips = track.clips.mapIndexed { clipIndex, clip ->
+                        if (clipIndex == 0) update(clip) else clip
+                    },
+                )
+            }
+        },
+    )
+
+private fun EditorUiState.toSnapshot(): EditSnapshot =
+    EditSnapshot(
+        audioMuted = audioMuted,
+        zoomFactor = zoomFactor,
+        zoomKeyframes = zoomKeyframes,
+        zoomStartMicros = zoomStartMicros,
+        activeFilter = activeFilter,
+        filterIntensity = filterIntensity,
+        playbackSpeed = playbackSpeed,
+        speedKeyframes = speedKeyframes,
+        aspectCrop = aspectCrop,
+        autoOptimizeEnabled = autoOptimizeEnabled,
+        stabilizationEnabled = stabilizationEnabled,
+        stabilizationKeyframes = stabilizationKeyframes,
+        trimInMicros = trimInMicros,
+        trimOutMicros = trimOutMicros,
+        textOverlay = textOverlay,
+        detectedBoxes = detectedBoxes,
+        followingBoxIndex = followingBoxIndex,
+        calculatedFollowKeyframes = calculatedFollowKeyframes,
+        followZoomMultiplier = followZoomMultiplier,
+        trackingQuality = trackingQuality,
+    )
+
+fun formatMicros(micros: Long): String {
+    val totalSec = micros.coerceAtLeast(0L) / 1_000_000L
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+private fun String?.toSafeExportFileName(): String {
+    val base = this
+        ?.trim()
+        ?.removeSuffix(".mp4")
+        ?.replace(Regex("[^A-Za-z0-9._ -]"), "_")
+        ?.replace(Regex("\\s+"), "_")
+        ?.trim('.', '_', '-', ' ')
+        ?.take(80)
+        .orEmpty()
+        .ifBlank { "export_${System.currentTimeMillis()}" }
+    return "$base.mp4"
+}
+
+private fun zoomKeyframes(
+    factor: Float,
+    startMicros: Long,
+): List<FloatKeyframe> {
+    val durationMicros = 700_000L
+    val safeStart = startMicros.coerceAtLeast(0L)
+    return listOf(
+        FloatKeyframe(safeStart, 1f, Easing.EASE_OUT),
+        FloatKeyframe(safeStart + durationMicros, factor.coerceIn(1f, 5f), Easing.EASE_OUT),
+    )
+}
+
+private fun immediateZoomKeyframes(factor: Float): List<FloatKeyframe> =
+    listOf(FloatKeyframe(0L, factor.coerceIn(1f, 5f), Easing.LINEAR))
 
 private fun DetectedBox.centerPoint(): NormalizedPoint =
     NormalizedPoint(
@@ -453,9 +1751,637 @@ private fun DetectedBox.centerPoint(): NormalizedPoint =
         y = ((top + bottom) / 2f).coerceIn(0f, 1f),
     )
 
-private fun DetectedBox.recommendedZoomFactor(): Float {
+private fun DetectedBox.recommendedFollowZoomFactor(): Float {
     val boxWidth = (right - left).coerceIn(0.05f, 1f)
     val boxHeight = (bottom - top).coerceIn(0.05f, 1f)
     val longestSide = maxOf(boxWidth, boxHeight)
-    return (0.62f / longestSide).coerceIn(1.4f, 3.5f)
+    val center = centerPoint()
+    val distanceFromCenterX = kotlin.math.abs((center.x * 2f) - 1f).coerceIn(0f, 0.92f)
+    val distanceFromCenterY = kotlin.math.abs((center.y * 2f) - 1f).coerceIn(0f, 0.92f)
+    val zoomNeededToCenterX = 1f / (1f - distanceFromCenterX)
+    val zoomNeededToCenterY = 1f / (1f - distanceFromCenterY)
+    val zoomNeededForSize = (0.46f / longestSide).coerceAtLeast(1f)
+    val maxZoomWhenClose = when {
+        longestSide >= 0.72f -> 1.08f
+        longestSide >= 0.58f -> 1.18f
+        longestSide >= 0.46f -> 1.35f
+        longestSide >= 0.36f -> 1.75f
+        else -> 5f
+    }
+    return maxOf(zoomNeededForSize, zoomNeededToCenterX, zoomNeededToCenterY)
+        .coerceIn(1f, maxZoomWhenClose)
 }
+
+private fun analysisSampleTimes(
+    startMicros: Long,
+    endMicros: Long,
+    maxSamples: Int,
+): List<Long> {
+    val safeStart = startMicros.coerceAtLeast(0L)
+    val safeEnd = endMicros.coerceAtLeast(safeStart)
+    val count = maxSamples.coerceAtLeast(2)
+    if (safeEnd == safeStart) return listOf(safeStart)
+    return (0 until count)
+        .map { index ->
+            safeStart + (((safeEnd - safeStart).toDouble() * index) / (count - 1)).toLong()
+        }
+        .distinct()
+}
+
+private fun stabilizationSampleTimes(
+    startMicros: Long,
+    endMicros: Long,
+): List<Long> {
+    val safeStart = startMicros.coerceAtLeast(0L)
+    val safeEnd = endMicros.coerceAtLeast(safeStart)
+    val samples = mutableListOf<Long>()
+    var time = safeStart
+    while (time <= safeEnd && samples.size < STABILIZE_MAX_SAMPLES) {
+        samples += time
+        time += STABILIZE_SAMPLE_STEP_MICROS
+    }
+    if ((samples.isEmpty() || samples.last() < safeEnd) && samples.size < STABILIZE_MAX_SAMPLES) {
+        samples += safeEnd
+    }
+    return samples.distinct()
+}
+
+private fun analyzeOptimization(
+    app: Application,
+    uri: Uri,
+    sampleTimes: List<Long>,
+    onProgress: (Int) -> Unit,
+): OptimizationResult {
+    val stats = mutableListOf<FrameStats>()
+    val total = sampleTimes.size.coerceAtLeast(1)
+    sampleTimes.forEachIndexed { index, timeMicros ->
+        val bitmap = FrameGrabber.grab(app, uri, timeMicros)
+        if (bitmap != null) {
+            try {
+                stats += bitmap.frameStats()
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        onProgress((((index + 1).toFloat() / total) * 100f).toInt())
+    }
+
+    val avg = stats.averageStats()
+    val preset = when {
+        avg.warmth < -0.08f -> FilterPreset.WARM
+        avg.warmth > 0.11f -> FilterPreset.COOL
+        avg.brightness > 0.74f -> FilterPreset.FADE
+        else -> FilterPreset.VIVID
+    }
+    val intensity = when (preset) {
+        FilterPreset.WARM, FilterPreset.COOL -> (0.45f + kotlin.math.abs(avg.warmth) * 3.8f).coerceIn(0.45f, 1.25f)
+        FilterPreset.FADE -> ((avg.brightness - 0.58f) * 2.2f).coerceIn(0.25f, 0.9f)
+        else -> {
+            val liftForDarkness = ((0.56f - avg.brightness) * 1.7f).coerceAtLeast(0f)
+            val liftForContrast = ((0.28f - avg.contrast) * 2.1f).coerceAtLeast(0f)
+            val liftForColor = ((0.34f - avg.saturation) * 1.4f).coerceAtLeast(0f)
+            (0.45f + liftForDarkness + liftForContrast + liftForColor).coerceIn(0.45f, 1.45f)
+        }
+    }
+    return OptimizationResult(preset = preset, intensity = intensity)
+}
+
+private fun List<FrameStats>.averageStats(): FrameStats {
+    if (isEmpty()) {
+        return FrameStats(brightness = 0.5f, contrast = 0.24f, saturation = 0.28f, warmth = 0f)
+    }
+    return FrameStats(
+        brightness = map { it.brightness }.average().toFloat(),
+        contrast = map { it.contrast }.average().toFloat(),
+        saturation = map { it.saturation }.average().toFloat(),
+        warmth = map { it.warmth }.average().toFloat(),
+    )
+}
+
+private fun Bitmap.frameStats(): FrameStats {
+    val stepX = maxOf(width / 56, 1)
+    val stepY = maxOf(height / 56, 1)
+    var count = 0
+    var sumR = 0f
+    var sumG = 0f
+    var sumB = 0f
+    var sumLuma = 0f
+    var sumLumaSq = 0f
+    var sumSaturation = 0f
+    var y = 0
+    while (y < height) {
+        var x = 0
+        while (x < width) {
+            val color = getPixel(x, y)
+            val r = Color.red(color).toFloat()
+            val g = Color.green(color).toFloat()
+            val b = Color.blue(color).toFloat()
+            val luma = (r * 0.299f) + (g * 0.587f) + (b * 0.114f)
+            val maxChannel = maxOf(r, g, b)
+            val minChannel = minOf(r, g, b)
+            sumR += r
+            sumG += g
+            sumB += b
+            sumLuma += luma
+            sumLumaSq += luma * luma
+            sumSaturation += if (maxChannel <= 0f) 0f else (maxChannel - minChannel) / maxChannel
+            count += 1
+            x += stepX
+        }
+        y += stepY
+    }
+    val safeCount = count.coerceAtLeast(1).toFloat()
+    val meanLuma = sumLuma / safeCount
+    val variance = (sumLumaSq / safeCount) - (meanLuma * meanLuma)
+    return FrameStats(
+        brightness = (meanLuma / 255f).coerceIn(0f, 1f),
+        contrast = (kotlin.math.sqrt(variance.coerceAtLeast(0f)) / 255f).coerceIn(0f, 1f),
+        saturation = (sumSaturation / safeCount).coerceIn(0f, 1f),
+        warmth = (((sumR / safeCount) - (sumB / safeCount)) / 255f).coerceIn(-1f, 1f),
+    )
+}
+
+private fun buildStabilizationKeyframes(
+    app: Application,
+    uri: Uri,
+    sampleTimes: List<Long>,
+    trimInMicros: Long,
+    onProgress: (Int) -> Unit,
+): List<StabilizationKeyframe> {
+    val firstTime = sampleTimes.firstOrNull() ?: trimInMicros
+    var previousFrame = FrameGrabber.grab(app, uri, firstTime)
+    val keyframes = mutableListOf(
+        StabilizationKeyframe(
+            playheadMicros = (firstTime - trimInMicros).coerceAtLeast(0L),
+            focusPoint = NormalizedPoint(0.5f, 0.5f),
+            zoomFactor = 1.1f,
+            intensity = 0f,
+        ),
+    )
+    var cumulativeX = 0f
+    var cumulativeY = 0f
+    var smoothedX = 0f
+    var smoothedY = 0f
+    val workSamples = sampleTimes.drop(1)
+    val total = workSamples.size.coerceAtLeast(1)
+    try {
+        workSamples.forEachIndexed { index, timeMicros ->
+            val currentFrame = FrameGrabber.grab(app, uri, timeMicros)
+            val motion = previousFrame?.let { previous ->
+                currentFrame?.let { current -> estimateFrameShift(previous, current) }
+            } ?: FrameMotion(0f, 0f)
+
+            cumulativeX = (cumulativeX + motion.dx).coerceIn(-0.25f, 0.25f)
+            cumulativeY = (cumulativeY + motion.dy).coerceIn(-0.25f, 0.25f)
+            smoothedX = lerp(smoothedX, cumulativeX, 0.18f)
+            smoothedY = lerp(smoothedY, cumulativeY, 0.18f)
+
+            val shakeX = (cumulativeX - smoothedX).coerceIn(-0.11f, 0.11f)
+            val shakeY = (cumulativeY - smoothedY).coerceIn(-0.11f, 0.11f)
+            val intensity = kotlin.math.sqrt((shakeX * shakeX) + (shakeY * shakeY)).coerceIn(0f, 0.16f)
+            val focus = NormalizedPoint(
+                x = (0.5f + shakeX * 1.65f).coerceIn(0.34f, 0.66f),
+                y = (0.5f + shakeY * 1.65f).coerceIn(0.34f, 0.66f),
+            )
+            val zoom = (1.08f + intensity * 2.4f + motion.magnitude.coerceIn(0f, 0.08f) * 1.25f)
+                .coerceIn(1.08f, 1.34f)
+            keyframes += StabilizationKeyframe(
+                playheadMicros = (timeMicros - trimInMicros).coerceAtLeast(0L),
+                focusPoint = focus,
+                zoomFactor = zoom,
+                intensity = (zoom - 1f) / 0.34f,
+            )
+
+            if (currentFrame != null) {
+                previousFrame?.recycle()
+                previousFrame = currentFrame
+            }
+            onProgress((((index + 1).toFloat() / total) * 100f).toInt())
+        }
+    } finally {
+        previousFrame?.recycle()
+    }
+    return keyframes.smoothedStabilizationMotion()
+}
+
+private fun estimateFrameShift(previous: Bitmap, current: Bitmap): FrameMotion {
+    val shifts = listOf(-0.048f, -0.032f, -0.016f, 0f, 0.016f, 0.032f, 0.048f)
+    var bestDx = 0f
+    var bestDy = 0f
+    var bestDiff = Float.MAX_VALUE
+    for (dy in shifts) {
+        for (dx in shifts) {
+            var total = 0f
+            var samples = 0
+            for (gy in 0 until 9) {
+                val y = 0.22f + gy * 0.07f
+                for (gx in 0 until 9) {
+                    val x = 0.22f + gx * 0.07f
+                    total += kotlin.math.abs(previous.grayAt(x, y) - current.grayAt(x + dx, y + dy))
+                    samples += 1
+                }
+            }
+            val diff = total / samples.coerceAtLeast(1)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestDx = dx
+                bestDy = dy
+            }
+        }
+    }
+    return FrameMotion(dx = bestDx, dy = bestDy)
+}
+
+private fun List<DetectedBox>.rankForSelection(selection: NormalizedPoint?): List<DetectedBox> =
+    if (selection == null) {
+        sortedWith(compareByDescending<DetectedBox> { it.score }.thenByDescending { it.area() })
+    } else {
+        sortedByDescending { box ->
+            val distanceBonus = (1f - box.centerPoint().distanceTo(selection)).coerceIn(0f, 1f)
+            (box.score * 1.25f) + (distanceBonus * 0.75f) + box.area().coerceIn(0f, 0.35f)
+        }
+    }
+
+private fun List<DetectedBox>.bestTrackingMatch(previous: DetectedBox, label: String): DetectedBox? =
+    map { candidate -> candidate to candidate.trackingScore(previous, label) }
+        .filter { (_, score) -> score >= TRACKING_MIN_MATCH_SCORE }
+        .maxByOrNull { (_, score) -> score }
+        ?.first
+
+private fun List<DetectedBox>.bestFollowMatch(previous: DetectedBox, label: String): DetectedBox? {
+    if (isEmpty()) return null
+    val scored = map { candidate -> candidate to candidate.trackingScore(previous, label) }
+        .sortedByDescending { (_, score) -> score }
+    scored.firstOrNull { (_, score) -> score >= TRACKING_MIN_MATCH_SCORE }?.let { return it.first }
+
+    val sameLabel = filter { candidate ->
+        label.isBlank() || candidate.label.isBlank() || candidate.label == label
+    }
+    sameLabel
+        .minByOrNull { it.centerPoint().distanceTo(previous.centerPoint()) }
+        ?.takeIf { it.centerPoint().distanceTo(previous.centerPoint()) <= 0.46f }
+        ?.let { return it }
+
+    return takeIf { size == 1 }
+        ?.first()
+        ?.takeIf { it.centerPoint().distanceTo(previous.centerPoint()) <= 0.55f }
+}
+
+private fun chooseFollowBox(
+    previous: DetectedBox,
+    detected: DetectedBox?,
+    template: DetectedBox?,
+): DetectedBox =
+    when {
+        detected != null && template != null &&
+            detected.centerPoint().distanceTo(template.centerPoint()) <= 0.24f -> {
+            detected.smoothTowards(template, alpha = 0.35f)
+        }
+        detected != null && detected.centerPoint().distanceTo(previous.centerPoint()) <= 0.52f -> detected
+        template != null -> template
+        detected != null -> detected
+        else -> previous
+    }
+
+private fun trackBoxByTemplate(
+    previousBitmap: Bitmap,
+    currentBitmap: Bitmap,
+    previousBox: DetectedBox,
+): DetectedBox? {
+    val base = previousBox.normalized()
+    val width = (base.right - base.left).coerceIn(0.05f, 0.85f)
+    val height = (base.bottom - base.top).coerceIn(0.05f, 0.85f)
+    val center = base.centerPoint()
+    val radiusX = maxOf(width * 1.2f, 0.16f).coerceAtMost(0.42f)
+    val radiusY = maxOf(height * 1.2f, 0.16f).coerceAtMost(0.42f)
+    val stepX = maxOf(width / 5f, 0.012f)
+    val stepY = maxOf(height / 5f, 0.012f)
+    var bestBox: DetectedBox? = null
+    var bestDiff = Float.MAX_VALUE
+
+    var y = center.y - radiusY
+    while (y <= center.y + radiusY) {
+        var x = center.x - radiusX
+        while (x <= center.x + radiusX) {
+            val candidate = DetectedBox(
+                left = x - width / 2f,
+                top = y - height / 2f,
+                right = x + width / 2f,
+                bottom = y + height / 2f,
+                label = previousBox.label,
+                score = previousBox.score * 0.72f,
+            ).normalized()
+            val diff = averageTemplateDiff(previousBitmap, currentBitmap, base, candidate)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestBox = candidate
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+
+    return bestBox
+        ?.takeIf { bestDiff <= TEMPLATE_MAX_AVERAGE_DIFF }
+        ?.copy(score = (1f - bestDiff / TEMPLATE_MAX_AVERAGE_DIFF).coerceIn(0.05f, 0.85f))
+}
+
+private fun averageTemplateDiff(
+    previousBitmap: Bitmap,
+    currentBitmap: Bitmap,
+    previousBox: DetectedBox,
+    candidateBox: DetectedBox,
+): Float {
+    var total = 0f
+    var samples = 0
+    for (gy in 0 until TEMPLATE_GRID_SIZE) {
+        val py = (gy + 0.5f) / TEMPLATE_GRID_SIZE
+        for (gx in 0 until TEMPLATE_GRID_SIZE) {
+            val px = (gx + 0.5f) / TEMPLATE_GRID_SIZE
+            val previousGray = previousBitmap.grayAt(
+                x = lerp(previousBox.left, previousBox.right, px),
+                y = lerp(previousBox.top, previousBox.bottom, py),
+            )
+            val currentGray = currentBitmap.grayAt(
+                x = lerp(candidateBox.left, candidateBox.right, px),
+                y = lerp(candidateBox.top, candidateBox.bottom, py),
+            )
+            total += kotlin.math.abs(previousGray - currentGray)
+            samples += 1
+        }
+    }
+    return total / samples.coerceAtLeast(1)
+}
+
+private fun Bitmap.grayAt(x: Float, y: Float): Float {
+    val px = (x.coerceIn(0f, 1f) * (width - 1)).toInt().coerceIn(0, width - 1)
+    val py = (y.coerceIn(0f, 1f) * (height - 1)).toInt().coerceIn(0, height - 1)
+    val color = getPixel(px, py)
+    return (Color.red(color) * 0.299f) + (Color.green(color) * 0.587f) + (Color.blue(color) * 0.114f)
+}
+
+private fun DetectedBox.trackingScore(previous: DetectedBox, label: String): Float {
+    val iouScore = iouWith(previous)
+    val distanceScore = (1f - centerPoint().distanceTo(previous.centerPoint())).coerceIn(0f, 1f)
+    val labelScore = if (label.isBlank() || this.label.isBlank() || this.label == label) 0.25f else -0.2f
+    return (iouScore * 1.35f) + (distanceScore * 0.65f) + (score * 0.35f) + labelScore
+}
+
+private fun DetectedBox.smoothTowards(next: DetectedBox, alpha: Float = 0.68f): DetectedBox =
+    DetectedBox(
+        left = lerp(left, next.left, alpha).coerceIn(0f, 1f),
+        top = lerp(top, next.top, alpha).coerceIn(0f, 1f),
+        right = lerp(right, next.right, alpha).coerceIn(0f, 1f),
+        bottom = lerp(bottom, next.bottom, alpha).coerceIn(0f, 1f),
+        label = next.label.ifBlank { label },
+        score = next.score,
+    ).normalized()
+
+private fun DetectedBox.overlapsSameDetection(other: DetectedBox): Boolean =
+    iouWith(other) > 0.78f
+
+private fun DetectedBox.normalized(): DetectedBox {
+    val safeLeft = minOf(left, right).coerceIn(0f, 1f)
+    val safeRight = maxOf(left, right).coerceIn(0f, 1f)
+    val safeTop = minOf(top, bottom).coerceIn(0f, 1f)
+    val safeBottom = maxOf(top, bottom).coerceIn(0f, 1f)
+    return copy(left = safeLeft, top = safeTop, right = safeRight, bottom = safeBottom)
+}
+
+private fun DetectedBox.iouWith(other: DetectedBox): Float {
+    val overlapLeft = maxOf(left, other.left)
+    val overlapTop = maxOf(top, other.top)
+    val overlapRight = minOf(right, other.right)
+    val overlapBottom = minOf(bottom, other.bottom)
+    val overlapArea = ((overlapRight - overlapLeft).coerceAtLeast(0f) *
+        (overlapBottom - overlapTop).coerceAtLeast(0f))
+    val unionArea = (area() + other.area() - overlapArea).coerceAtLeast(0.0001f)
+    return (overlapArea / unionArea).coerceIn(0f, 1f)
+}
+
+private fun DetectedBox.area(): Float =
+    ((right - left).coerceAtLeast(0f) * (bottom - top).coerceAtLeast(0f)).coerceIn(0f, 1f)
+
+private fun Float.smoothZoomTowards(target: Float): Float {
+    val safeTarget = target.coerceIn(1f, 5f)
+    val zoomingOut = safeTarget < this
+    val maxStep = if (zoomingOut) 0.62f else 0.24f
+    val alpha = if (zoomingOut) 0.88f else 0.62f
+    val limited = this + (safeTarget - this).coerceIn(-maxStep, maxStep)
+    return lerp(this, limited, alpha).coerceIn(1f, 5f)
+}
+
+private fun List<ValueKeyframe>.upsertValueKeyframe(
+    keyframe: ValueKeyframe,
+    minDistanceMicros: Long,
+): List<ValueKeyframe> =
+    filter { kotlin.math.abs(it.playheadMicros - keyframe.playheadMicros) > minDistanceMicros }
+        .plus(keyframe)
+        .sortedBy { it.playheadMicros }
+
+private fun List<ValueKeyframe>.valueAt(playheadMicros: Long, default: Float): Float {
+    val clean = sortedBy { it.playheadMicros }
+    if (clean.isEmpty()) return default
+    if (clean.size == 1 || playheadMicros <= clean.first().playheadMicros) return clean.first().value
+    for (i in 1 until clean.size) {
+        val from = clean[i - 1]
+        val to = clean[i]
+        if (playheadMicros <= to.playheadMicros) {
+            val span = (to.playheadMicros - from.playheadMicros).coerceAtLeast(1L).toFloat()
+            val progress = ((playheadMicros - from.playheadMicros) / span).coerceIn(0f, 1f)
+            return lerp(from.value, to.value, smoothStep(progress))
+        }
+    }
+    return clean.last().value
+}
+
+private fun List<ValueKeyframe>.smoothedValueKeyframes(
+    minValue: Float,
+    maxValue: Float,
+): List<ValueKeyframe> {
+    val sorted = sortedBy { it.playheadMicros }
+    if (sorted.size < 3) {
+        return sorted.map { it.copy(value = it.value.coerceIn(minValue, maxValue)) }
+    }
+    val values = sorted.map { it.value.coerceIn(minValue, maxValue) }
+    val smoothed = values.mapIndexed { index, value ->
+        val from = (index - 2).coerceAtLeast(0)
+        val to = (index + 2).coerceAtMost(values.lastIndex)
+        var weighted = 0f
+        var weights = 0f
+        for (neighbor in from..to) {
+            val distance = kotlin.math.abs(neighbor - index)
+            val weight = when (distance) {
+                0 -> 4f
+                1 -> 2f
+                else -> 1f
+            }
+            weighted += values[neighbor] * weight
+            weights += weight
+        }
+        lerp(value, weighted / weights.coerceAtLeast(1f), 0.72f).coerceIn(minValue, maxValue)
+    }.smoothedValues(maxStep = (maxValue - minValue) * 0.18f)
+    return sorted.mapIndexed { index, keyframe -> keyframe.copy(value = smoothed[index]) }
+}
+
+private fun List<FollowKeyframe>.trackingQuality(): TrackingQuality {
+    val clean = sortedBy { it.playheadMicros }
+    if (clean.size < 4) return TrackingQuality.UNCERTAIN
+    val jumps = clean.zipWithNext().map { (from, to) ->
+        from.box.centerPoint().distanceTo(to.box.centerPoint())
+    }
+    val averageJump = jumps.average().toFloat()
+    val largeJumps = jumps.count { it > 0.18f }
+    val averageScore = clean.map { it.box.score }.average().toFloat()
+    return when {
+        largeJumps >= clean.size / 4 || averageJump > 0.14f || averageScore < 0.18f -> TrackingQuality.UNCERTAIN
+        largeJumps > 0 || averageJump > 0.08f || averageScore < 0.32f -> TrackingQuality.MEDIUM
+        else -> TrackingQuality.GOOD
+    }
+}
+
+private fun List<FollowKeyframe>.smoothedForMotion(): List<FollowKeyframe> {
+    val sorted = sortedBy { it.playheadMicros }
+    if (sorted.size < 3) return sorted
+    val zooms = sorted.map { it.zoomFactor.coerceIn(1f, 5f) }.smoothedZoomValues()
+    return sorted.mapIndexed { index, keyframe ->
+        val window = sorted.weightedWindow(index)
+        val weightSum = window.sumOf { (_, weight) -> weight.toDouble() }.toFloat().coerceAtLeast(1f)
+        fun average(selector: (DetectedBox) -> Float): Float =
+            window.sumOf { (frame, weight) -> (selector(frame.box) * weight).toDouble() }.toFloat() / weightSum
+        keyframe.copy(
+            box = keyframe.box.copy(
+                left = average { it.left }.coerceIn(0f, 1f),
+                top = average { it.top }.coerceIn(0f, 1f),
+                right = average { it.right }.coerceIn(0f, 1f),
+                bottom = average { it.bottom }.coerceIn(0f, 1f),
+            ).normalized(),
+            zoomFactor = zooms[index],
+        )
+    }
+}
+
+private fun List<StabilizationKeyframe>.smoothedStabilizationMotion(): List<StabilizationKeyframe> {
+    val sorted = sortedBy { it.playheadMicros }
+    if (sorted.size < 3) return sorted
+    val zooms = sorted.map { it.zoomFactor.coerceIn(1f, 1.45f) }.smoothedValues(maxStep = 0.045f)
+    val intensities = sorted.map { it.intensity.coerceIn(0f, 1f) }.smoothedValues(maxStep = 0.12f)
+    return sorted.mapIndexed { index, keyframe ->
+        val window = sorted.weightedWindow(index)
+        val weightSum = window.sumOf { (_, weight) -> weight.toDouble() }.toFloat().coerceAtLeast(1f)
+        val avgX = window.sumOf { (frame, weight) -> (frame.focusPoint.x * weight).toDouble() }.toFloat() / weightSum
+        val avgY = window.sumOf { (frame, weight) -> (frame.focusPoint.y * weight).toDouble() }.toFloat() / weightSum
+        keyframe.copy(
+            focusPoint = NormalizedPoint(avgX.coerceIn(0.34f, 0.66f), avgY.coerceIn(0.34f, 0.66f)),
+            zoomFactor = zooms[index],
+            intensity = intensities[index],
+        )
+    }
+}
+
+private fun <T> List<T>.weightedWindow(index: Int): List<Pair<T, Float>> =
+    ((index - 2)..(index + 2))
+        .filter { it in indices }
+        .map { neighbor ->
+            val distance = kotlin.math.abs(neighbor - index)
+            this[neighbor] to when (distance) {
+                0 -> 4f
+                1 -> 2f
+                else -> 1f
+            }
+        }
+
+private fun List<Float>.smoothedValues(maxStep: Float): List<Float> {
+    if (size < 2) return this
+    val forward = mutableListOf(first())
+    for (i in 1 until size) {
+        val target = this[i]
+        val previous = forward.last()
+        val limited = previous + (target - previous).coerceIn(-maxStep, maxStep)
+        forward += lerp(previous, limited, 0.62f)
+    }
+    val backward = forward.toMutableList()
+    for (i in backward.size - 2 downTo 0) {
+        val target = backward[i]
+        val next = backward[i + 1]
+        val limited = next + (target - next).coerceIn(-maxStep, maxStep)
+        backward[i] = lerp(target, limited, 0.42f)
+    }
+    return backward
+}
+
+private fun List<Float>.smoothedZoomValues(): List<Float> {
+    if (size < 2) return this
+    val forward = mutableListOf(first())
+    for (i in 1 until size) {
+        val target = this[i].coerceIn(1f, 5f)
+        val previous = forward.last()
+        val zoomingOut = target < previous
+        val maxStep = if (zoomingOut) 0.58f else 0.2f
+        val alpha = if (zoomingOut) 0.92f else 0.58f
+        val limited = previous + (target - previous).coerceIn(-maxStep, maxStep)
+        forward += lerp(previous, limited, alpha).coerceIn(1f, 5f)
+    }
+    val backward = forward.toMutableList()
+    for (i in backward.size - 2 downTo 0) {
+        val target = backward[i]
+        val next = backward[i + 1]
+        val zoomingOutSoon = next < target
+        val maxStep = if (zoomingOutSoon) 0.58f else 0.24f
+        val alpha = if (zoomingOutSoon) 0.36f else 0.46f
+        val limited = next + (target - next).coerceIn(-maxStep, maxStep)
+        backward[i] = lerp(target, limited, alpha).coerceIn(1f, 5f)
+    }
+    return backward
+}
+
+private fun List<FollowKeyframe>.followFrameAt(playheadMicros: Long): FollowKeyframe? {
+    if (isEmpty()) return null
+    val clean = sortedBy { it.playheadMicros }
+    if (clean.size == 1 || playheadMicros <= clean.first().playheadMicros) return clean.first()
+    for (i in 1 until clean.size) {
+        val from = clean[i - 1]
+        val to = clean[i]
+        if (playheadMicros <= to.playheadMicros) {
+            val span = (to.playheadMicros - from.playheadMicros).coerceAtLeast(1L).toFloat()
+            val progress = ((playheadMicros - from.playheadMicros) / span).coerceIn(0f, 1f)
+            val eased = smoothStep(progress)
+            val zoomProgress = if (to.zoomFactor < from.zoomFactor) easeOutCubic(progress) else eased
+            return FollowKeyframe(
+                playheadMicros = playheadMicros,
+                box = from.box.interpolateTo(to.box, eased),
+                zoomFactor = lerp(from.zoomFactor, to.zoomFactor, zoomProgress).coerceIn(1f, 5f),
+            )
+        }
+    }
+    return clean.last()
+}
+
+private fun smoothStep(value: Float): Float {
+    val x = value.coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
+}
+
+private fun easeOutCubic(value: Float): Float {
+    val x = value.coerceIn(0f, 1f)
+    return 1f - ((1f - x) * (1f - x) * (1f - x))
+}
+
+private fun DetectedBox.interpolateTo(next: DetectedBox, progress: Float): DetectedBox =
+    DetectedBox(
+        left = lerp(left, next.left, progress).coerceIn(0f, 1f),
+        top = lerp(top, next.top, progress).coerceIn(0f, 1f),
+        right = lerp(right, next.right, progress).coerceIn(0f, 1f),
+        bottom = lerp(bottom, next.bottom, progress).coerceIn(0f, 1f),
+        label = next.label.ifBlank { label },
+        score = lerp(score, next.score, progress).coerceIn(0f, 1f),
+    ).normalized()
+
+private fun NormalizedPoint.distanceTo(other: NormalizedPoint): Float {
+    val dx = x - other.x
+    val dy = y - other.y
+    return kotlin.math.sqrt((dx * dx) + (dy * dy)).coerceIn(0f, 1.42f) / 1.42f
+}
+
+private fun lerp(start: Float, end: Float, alpha: Float): Float =
+    start + ((end - start) * alpha.coerceIn(0f, 1f))
