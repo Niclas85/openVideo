@@ -14,6 +14,7 @@ import androidx.media3.transformer.Transformer
 import com.openvideo.core.engine.effects.EffectMapper
 import com.openvideo.core.model.AudioMute
 import com.openvideo.core.model.Project
+import com.openvideo.core.model.shiftedBy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -32,7 +33,9 @@ class Exporter(private val context: Context) {
             val editedItems = project.tracks
                 .flatMap { it.clips }
                 .map { clip ->
-                    val mappedEffects = EffectMapper.mapForExport(clip.effects)
+                    val mappedEffects = EffectMapper.mapForExport(
+                        clip.effects.shiftedBy(-clip.sourceInMicros),
+                    )
                     val shouldRemoveAudio = removeAudio ||
                         clip.volume <= 0f ||
                         clip.effects.any { it is AudioMute }

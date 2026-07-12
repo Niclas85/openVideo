@@ -49,6 +49,8 @@ import com.openvideo.core.model.AspectRatio
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.feature.editor.FollowKeyframe
 import com.openvideo.feature.editor.StabilizationKeyframe
+import com.openvideo.feature.editor.StickerOverlayState
+import com.openvideo.feature.editor.TextOverlayState
 import com.openvideo.feature.editor.TimelineState
 import com.openvideo.feature.editor.ValueKeyframe
 import kotlinx.coroutines.delay
@@ -73,7 +75,8 @@ fun TimelinePanel(
     aspectCrop: AspectRatio,
     autoOptimizeEnabled: Boolean,
     stabilizationEnabled: Boolean,
-    textOverlay: String?,
+    textOverlay: TextOverlayState?,
+    stickerOverlay: StickerOverlayState?,
     modifier: Modifier = Modifier,
 ) {
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -179,6 +182,7 @@ fun TimelinePanel(
             autoOptimizeEnabled = autoOptimizeEnabled,
             stabilizationEnabled = stabilizationEnabled,
             textOverlay = textOverlay,
+            stickerOverlay = stickerOverlay,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(112.dp)
@@ -274,7 +278,8 @@ private fun EffectTimelineOverlay(
     aspectCrop: AspectRatio,
     autoOptimizeEnabled: Boolean,
     stabilizationEnabled: Boolean,
-    textOverlay: String?,
+    textOverlay: TextOverlayState?,
+    stickerOverlay: StickerOverlayState?,
     modifier: Modifier = Modifier,
 ) {
     Canvas(
@@ -351,18 +356,24 @@ private fun EffectTimelineOverlay(
         val stabilizeTop = h * 0.86f
 
         if (trimInMicros > 0L || trimOutMicros > 0L) {
-            lane(0f, 3f, TimelineColors.Trim, 1f)
+            val trimStartX = xFor(trimInMicros)
+            val trimEndX = xFor(trimOutMicros.takeIf { it > trimInMicros } ?: durationMicros)
+            drawRect(
+                color = TimelineColors.Trim.copy(alpha = 0.18f),
+                topLeft = Offset(trimStartX, 0f),
+                size = Size((trimEndX - trimStartX).coerceAtLeast(2f), h),
+            )
             drawLine(
                 color = TimelineColors.Trim,
-                start = Offset(1f, 2f),
-                end = Offset(1f, h - 2f),
+                start = Offset(trimStartX, 2f),
+                end = Offset(trimStartX, h - 2f),
                 strokeWidth = 3f,
             )
             if (trimOutMicros > trimInMicros) {
                 drawLine(
                     color = TimelineColors.Trim,
-                    start = Offset(w - 1f, 2f),
-                    end = Offset(w - 1f, h - 2f),
+                    start = Offset(trimEndX, 2f),
+                    end = Offset(trimEndX, h - 2f),
                     strokeWidth = 3f,
                 )
             }
@@ -433,7 +444,22 @@ private fun EffectTimelineOverlay(
             )
         }
         if (textOverlay != null) {
-            drawCircle(TimelineColors.Text, radius = 4f, center = Offset(w * 0.5f, h - 5f))
+            val startX = xFor(textOverlay.startMicros)
+            val endX = xFor(textOverlay.endMicros.coerceAtMost(durationMicros))
+            drawRect(
+                color = TimelineColors.Text.copy(alpha = 0.82f),
+                topLeft = Offset(startX, h - 14f),
+                size = Size((endX - startX).coerceAtLeast(5f), 5f),
+            )
+        }
+        if (stickerOverlay != null) {
+            val startX = xFor(stickerOverlay.startMicros)
+            val endX = xFor(stickerOverlay.endMicros.coerceAtMost(durationMicros))
+            drawRect(
+                color = TimelineColors.Sticker.copy(alpha = 0.9f),
+                topLeft = Offset(startX, h - 7f),
+                size = Size((endX - startX).coerceAtLeast(5f), 5f),
+            )
         }
 
         drawRect(
@@ -452,6 +478,7 @@ private object TimelineColors {
     val Optimize = Color(0xFF2DE2C5)
     val Stabilize = Color(0xFFFF5C8A)
     val Text = Color(0xFFEDEDED)
+    val Sticker = Color(0xFFFFC857)
 }
 
 private fun formatTime(ms: Long): String {

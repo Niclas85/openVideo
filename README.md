@@ -1,66 +1,136 @@
 # openVideo
 
-Open-Source Android-Videoeditor mit **Tap-to-Edit**-UX: Funktionen wie Zoom, Object-Following, Filter, Geschwindigkeit oder Tonspur entfernen werden nicht über Keyframe-Panels, sondern durch direktes Antippen des betroffenen Bildbereichs ausgelöst.
+Open-source Android video editor for local, mobile-first edits: object follow, smooth zoom, speed curves, filters, trim, frame export, optimize and stabilize.
 
-## Stack
+openVideo is built for quick phone editing without cloud upload or account friction. Pick a video, tap the thing you care about, and build an edit where the subject stays in frame.
 
-| Bereich | Technologie |
-|---|---|
-| Sprache | Kotlin 2.1 |
-| UI | Jetpack Compose (Material 3) + Compose Navigation |
-| Build | Gradle 8.10 (Kotlin DSL, Version Catalog) |
-| Video | AndroidX Media3 (ExoPlayer, Transformer, Effect) |
-| ML / Tracking | MediaPipe Tasks Vision |
-| Min/Target SDK | 27 / 35 |
-| Lizenz | Apache 2.0 |
+![openVideo social preview](playstore/media/social-preview-1200x630.png)
 
-## Modul-Struktur
+![openVideo object follow demo](playstore/media/demo-object-follow.gif)
 
-```
+Real device screen recording: [demo-screenrecord.mp4](playstore/media/demo-screenrecord.mp4)
+
+## Why openVideo
+
+- **Object follow:** tap a person, car or object and generate follow/zoom keyframes.
+- **Smooth zoom:** create zoom points and smooth the curve so motion does not jump.
+- **Speed curves:** add speed points over time and smooth the transition.
+- **Filters and format:** apply color looks, crop/format changes and intensity controls.
+- **Trim and export:** cut a section, name the export and render the final video.
+- **Frame export:** save a single frame from the current timeline position.
+- **Optimize and stabilize:** run heavier processing steps with progress feedback.
+- **Local by design:** the app currently has no Internet permission in the Android manifest.
+- **Open source:** Apache 2.0 license, Kotlin and Jetpack Compose.
+
+## Who it is for
+
+- Creators making Shorts, Reels, TikToks or travel clips on Android.
+- People who want object tracking and automatic zoom without manual keyframe work.
+- Privacy-conscious users who prefer local editing and transparent source code.
+- Developers who want to explore mobile video editing with Media3 and MediaPipe.
+
+## Privacy
+
+Video processing and object detection are designed to run on the device. The current app manifest does not request Internet access, and the project does not include analytics, advertising or cloud upload SDKs.
+
+See [PRIVACY.md](PRIVACY.md) for the detailed privacy note.
+
+## Current status
+
+openVideo is in active development. Core editing features are available, but tracking quality, export behavior and device compatibility are still being improved and tested on real Android devices.
+
+## Tech stack
+
+| Area | Technology |
+| --- | --- |
+| Language | Kotlin 2.1 |
+| UI | Jetpack Compose, Material 3, Compose Navigation |
+| Build | Gradle 8.10, Kotlin DSL, Version Catalog |
+| Playback and export | AndroidX Media3, ExoPlayer, Transformer, Effects |
+| Object detection | MediaPipe Tasks Vision |
+| Min / target SDK | 27 / 35 |
+| License | Apache 2.0 |
+
+## Project structure
+
+```text
 openVideo/
-├── app/                Entry Point (Compose Host)
+├── app/                App entry point and Compose host
 ├── core/
-│   ├── model/          Daten: Project, Track, Clip, Effect, Keyframe (reines Kotlin)
-│   └── engine/         Media3-Wrapper: PlaybackController, Exporter, EditorEngine
+│   ├── model/          Project, track, clip, effect and keyframe data
+│   └── engine/         Playback, export, effects and tracking wrappers
 └── feature/
-    └── editor/         Editor-Screen, ViewModel, Tap-to-Edit UI
+    └── editor/         Editor screen, ViewModel and editing UI
 ```
 
-Bearbeitungen sind **non-destruktiv** als Daten im `Project`-Graph gespeichert. Vorschau und Export rendern aus demselben Modell.
+Edits are stored non-destructively in the `Project` model. Preview and export are rendered from the same editing data.
 
-## Voraussetzungen
+## Build locally
 
-- JDK 17 oder neuer (getestet mit OpenJDK 21)
-- Android SDK 35 (`ANDROID_HOME` gesetzt)
-- Android Studio Hedgehog+ (empfohlen) **oder** ein installiertes Gradle 8.10
+Requirements:
 
-## Erstes Build
+- JDK 17 or newer
+- Android SDK 35
+- Android Studio or the included Gradle wrapper
+
+Build a debug APK:
 
 ```powershell
 .\gradlew assembleDebug
 ```
 
-Beim ersten Lauf lädt der Wrapper Gradle 8.10 automatisch. APK liegt danach in `app/build/outputs/apk/debug/`.
+Install on a connected device:
 
-In Android Studio: `File → Open` und den Projekt-Ordner auswählen — die `settings.gradle.kts` wird automatisch erkannt.
+```powershell
+.\gradlew :app:installDebug
+```
 
-## Wichtige Gradle-Kommandos
+Run tests:
 
-| Kommando | Zweck |
-|---|---|
-| `./gradlew tasks` | Alle verfügbaren Tasks anzeigen |
-| `./gradlew assembleDebug` | Debug-APK bauen |
-| `./gradlew :app:installDebug` | Auf verbundenes Gerät installieren |
-| `./gradlew test` | Unit-Tests (alle Module) |
-| `./gradlew lint` | Android Lint |
+```powershell
+.\gradlew test
+.\gradlew lint
+```
+
+## Open-source marketing checklist
+
+See [MARKETING.md](MARKETING.md) for the full positioning, channel and launch plan.
+
+Recommended GitHub topics:
+
+`android`, `kotlin`, `jetpack-compose`, `video-editor`, `mediapipe`, `object-tracking`, `video-processing`, `privacy`, `offline`, `open-source`
+
+Recommended first screenshots:
+
+1. Import and video preview.
+2. Object selection and follow calculation.
+3. Timeline with colored zoom and speed curves.
+4. Filters, format and export dialog.
+
+Recommended demo video:
+
+1. Show the original clip.
+2. Tap an object.
+3. Show the generated follow/zoom curve.
+4. Export the result.
+5. Show before/after side by side.
 
 ## Roadmap
 
-- **Phase 1 (MVP):** Import, Trim/Split, Export, Tonspur entfernen
-- **Phase 2 (Tap-to-Edit-Kern):** Zoom-per-Tap, Filter, Speed
-- **Phase 3 (Intelligenz):** Object-Tracking via MediaPipe, Auto-Crop-Follow
-- **Phase 4 (Politur):** Text/Sticker, Übergänge, Audio-Mixing, Projekt-Persistenz
+- Improve object follow robustness on mobile devices.
+- Add more reliable stabilization and optimization presets.
+- Add polished demo assets for Play Store, GitHub and social previews.
+- Prepare F-Droid / IzzyOnDroid metadata.
+- Add more localized store listings and documentation.
 
-## Lizenz
+## Contributing
 
-Apache License 2.0 — siehe [`LICENSE`](LICENSE).
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), especially if you want to improve tracking, export quality, UI polish or device compatibility.
+
+## Security
+
+Please report security issues through the process in [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

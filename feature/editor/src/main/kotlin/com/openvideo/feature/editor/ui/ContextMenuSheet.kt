@@ -23,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -38,9 +39,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openvideo.core.model.AspectRatio
 import com.openvideo.core.model.FilterPreset
+import com.openvideo.core.model.OverlayPosition
+import com.openvideo.core.model.TextFont
 import com.openvideo.feature.editor.ContextAction
 import com.openvideo.feature.editor.EditorPreset
 import com.openvideo.feature.editor.Selection
+import com.openvideo.feature.editor.StickerOverlayState
+import com.openvideo.feature.editor.TextOverlayState
 import com.openvideo.feature.editor.TrackingQuality
 import com.openvideo.feature.editor.formatMicros
 
@@ -58,7 +63,8 @@ fun ContextMenuSheet(
     aspectCrop: AspectRatio,
     trimInMicros: Long,
     trimOutMicros: Long,
-    textOverlay: String?,
+    textOverlay: TextOverlayState?,
+    stickerOverlay: StickerOverlayState?,
     autoOptimizeEnabled: Boolean,
     stabilizationEnabled: Boolean,
     followObjectActive: Boolean,
@@ -89,6 +95,17 @@ fun ContextMenuSheet(
     onResetSpeed: () -> Unit,
     onResetFilter: () -> Unit,
     onResetFormat: () -> Unit,
+    onTextChange: (String) -> Unit,
+    onTextSizeChange: (Float) -> Unit,
+    onTextPositionChange: (OverlayPosition) -> Unit,
+    onTextFontChange: (TextFont) -> Unit,
+    onTextStartToPlayhead: () -> Unit,
+    onTextEndToPlayhead: () -> Unit,
+    onStickerChange: (String) -> Unit,
+    onStickerSizeChange: (Float) -> Unit,
+    onStickerPositionChange: (OverlayPosition) -> Unit,
+    onStickerStartToPlayhead: () -> Unit,
+    onStickerEndToPlayhead: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!hasVideo) return
@@ -106,6 +123,10 @@ fun ContextMenuSheet(
         FilterPreset.MONO to "Mono",
         FilterPreset.VINTAGE to "Vintage",
         FilterPreset.FADE to "Fade",
+        FilterPreset.CINEMA to "Cinema",
+        FilterPreset.GOLD to "Gold",
+        FilterPreset.TEAL to "Teal",
+        FilterPreset.ROSE to "Rose",
     )
 
     Column(
@@ -188,6 +209,16 @@ fun ContextMenuSheet(
                     active = textOverlay != null,
                     contentDescription = "action_text",
                     onClick = { onAction(ContextAction.AddText) },
+                )
+            }
+            item {
+                QuickActionButton(
+                    label = if (stickerOverlay == null) "Sticker" else "Sticker aus",
+                    icon = Icons.Default.CenterFocusStrong,
+                    active = stickerOverlay != null,
+                    accentColor = MenuColors.Sticker,
+                    contentDescription = "action_sticker",
+                    onClick = { onAction(ContextAction.AddSticker) },
                 )
             }
             item {
@@ -407,6 +438,129 @@ fun ContextMenuSheet(
             }
         }
 
+        textOverlay?.let { text ->
+            ControlBlock(
+                title = "Text",
+                color = MenuColors.Text,
+                value = "${text.font.displayName} · ${text.sizeSp}sp · ${text.position.displayName}",
+            ) {
+                OutlinedTextField(
+                    value = text.text,
+                    onValueChange = onTextChange,
+                    singleLine = true,
+                    label = { Text("Text") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "text_overlay_input" },
+                )
+                Text(
+                    text = "Groesse ${text.sizeSp}sp",
+                    color = Color(0xFFE8E8EA),
+                    fontSize = 13.sp,
+                )
+                Slider(
+                    value = text.sizeSp.toFloat(),
+                    onValueChange = onTextSizeChange,
+                    valueRange = 18f..96f,
+                    colors = sliderColors(MenuColors.Text),
+                    modifier = Modifier.semantics { contentDescription = "text_size_slider" },
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextFont.entries.forEach { font ->
+                        item {
+                            FilterChip(
+                                selected = text.font == font,
+                                onClick = { onTextFontChange(font) },
+                                label = { Text(font.displayName) },
+                                colors = chipColors(MenuColors.Text),
+                                modifier = Modifier.semantics {
+                                    contentDescription = "text_font_${font.name.lowercase()}"
+                                },
+                            )
+                        }
+                    }
+                }
+                PositionChips(
+                    active = text.position,
+                    color = MenuColors.Text,
+                    prefix = "text_position",
+                    onChange = onTextPositionChange,
+                )
+                RangeButtons(
+                    color = MenuColors.Text,
+                    startDescription = "text_start",
+                    endDescription = "text_end",
+                    onStart = onTextStartToPlayhead,
+                    onEnd = onTextEndToPlayhead,
+                )
+            }
+        }
+
+        stickerOverlay?.let { sticker ->
+            val stickers = listOf("⭐", "🔥", "❤️", "✅", "🎯", "🚀")
+            ControlBlock(
+                title = "Sticker",
+                color = MenuColors.Sticker,
+                value = "${sticker.sticker} · ${sticker.sizeSp}sp · ${sticker.position.displayName}",
+            ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    stickers.forEach { value ->
+                        item {
+                            FilterChip(
+                                selected = sticker.sticker == value,
+                                onClick = { onStickerChange(value) },
+                                label = { Text(value) },
+                                colors = chipColors(MenuColors.Sticker),
+                                modifier = Modifier.semantics {
+                                    contentDescription = "sticker_$value"
+                                },
+                            )
+                        }
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("STAR", "FIRE", "HEART", "OK", "TARGET", "GO", "WOW", "NEW", "SALE", "LIKE").forEach { value ->
+                        item {
+                            FilterChip(
+                                selected = sticker.sticker == value,
+                                onClick = { onStickerChange(value) },
+                                label = { Text(value) },
+                                colors = chipColors(MenuColors.Sticker),
+                                modifier = Modifier.semantics {
+                                    contentDescription = "sticker_ascii_${value.lowercase()}"
+                                },
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Groesse ${sticker.sizeSp}sp",
+                    color = Color(0xFFE8E8EA),
+                    fontSize = 13.sp,
+                )
+                Slider(
+                    value = sticker.sizeSp.toFloat(),
+                    onValueChange = onStickerSizeChange,
+                    valueRange = 32f..120f,
+                    colors = sliderColors(MenuColors.Sticker),
+                    modifier = Modifier.semantics { contentDescription = "sticker_size_slider" },
+                )
+                PositionChips(
+                    active = sticker.position,
+                    color = MenuColors.Sticker,
+                    prefix = "sticker_position",
+                    onChange = onStickerPositionChange,
+                )
+                RangeButtons(
+                    color = MenuColors.Sticker,
+                    startDescription = "sticker_start",
+                    endDescription = "sticker_end",
+                    onStart = onStickerStartToPlayhead,
+                    onEnd = onStickerEndToPlayhead,
+                )
+            }
+        }
+
         ControlBlock(
             title = "Filter",
             color = MenuColors.Filter,
@@ -501,6 +655,43 @@ private fun KeyframeButtons(
 }
 
 @Composable
+private fun RangeButtons(
+    color: Color,
+    startDescription: String,
+    endDescription: String,
+    onStart: () -> Unit,
+    onEnd: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Button(
+            onClick = onStart,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = startDescription },
+            colors = actionButtonColors(color),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+            Text("Start hier")
+        }
+        Button(
+            onClick = onEnd,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = endDescription },
+            colors = actionButtonColors(color),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+            Text("Ende hier")
+        }
+    }
+}
+
+@Composable
 private fun ResetButton(
     label: String,
     color: Color,
@@ -520,6 +711,30 @@ private fun ResetButton(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Text(label)
+    }
+}
+
+@Composable
+private fun PositionChips(
+    active: OverlayPosition,
+    color: Color,
+    prefix: String,
+    onChange: (OverlayPosition) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OverlayPosition.entries.forEach { position ->
+            item {
+                FilterChip(
+                    selected = active == position,
+                    onClick = { onChange(position) },
+                    label = { Text(position.displayName) },
+                    colors = chipColors(color),
+                    modifier = Modifier.semantics {
+                        contentDescription = "${prefix}_${position.name.lowercase()}"
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -646,4 +861,6 @@ private object MenuColors {
     val Format = Color(0xFF3FC7FF)
     val Optimize = Color(0xFF2DE2C5)
     val Stabilize = Color(0xFFFF5C8A)
+    val Text = Color(0xFFEDEDED)
+    val Sticker = Color(0xFFFFC857)
 }

@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "smoke": "node smoke.test.js",
-    "follow": "node follow.test.js"
+    "follow": "node follow.test.js",
+    "record-demo": "node demo-recording.test.js",
+    "editor-regression": "node editor-regression.test.js"
   },
   "dependencies": {
     "webdriverio": "^9.4.5"

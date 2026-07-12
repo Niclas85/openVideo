@@ -6,6 +6,9 @@ import android.text.SpannableString
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.graphics.Typeface
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
@@ -29,9 +32,12 @@ import com.openvideo.core.model.Effect
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.core.model.FloatKeyframe
 import com.openvideo.core.model.NormalizedPoint
+import com.openvideo.core.model.OverlayPosition
 import com.openvideo.core.model.PointKeyframe
 import com.openvideo.core.model.SpeedRamp
+import com.openvideo.core.model.StickerEffect
 import com.openvideo.core.model.TextEffect
+import com.openvideo.core.model.TextFont
 import com.openvideo.core.model.Zoom
 import androidx.media3.transformer.Effects as TransformerEffects
 import androidx.media3.common.Effect as Media3Effect
@@ -45,6 +51,7 @@ object EffectMapper {
             is Zoom -> mapZoom(e)
             is ColorFilter -> mapColorFilter(e)
             is TextEffect -> mapText(e)
+            is StickerEffect -> mapSticker(e)
             is SpeedRamp -> null
             else -> null
         }
@@ -106,6 +113,26 @@ object EffectMapper {
                 .setGreenScale(1f + 0.05f * k)
                 .setBlueScale(1f - 0.35f * k)
                 .build()
+            FilterPreset.CINEMA -> RgbAdjustment.Builder()
+                .setRedScale(1f + 0.10f * k)
+                .setGreenScale(1f - 0.04f * k)
+                .setBlueScale(1f + 0.22f * k)
+                .build()
+            FilterPreset.GOLD -> RgbAdjustment.Builder()
+                .setRedScale(1f + 0.42f * k)
+                .setGreenScale(1f + 0.20f * k)
+                .setBlueScale(1f - 0.26f * k)
+                .build()
+            FilterPreset.TEAL -> RgbAdjustment.Builder()
+                .setRedScale(1f - 0.22f * k)
+                .setGreenScale(1f + 0.22f * k)
+                .setBlueScale(1f + 0.34f * k)
+                .build()
+            FilterPreset.ROSE -> RgbAdjustment.Builder()
+                .setRedScale(1f + 0.34f * k)
+                .setGreenScale(1f - 0.08f * k)
+                .setBlueScale(1f + 0.16f * k)
+                .build()
             FilterPreset.NONE -> RgbAdjustment.Builder().build()
         }
     }
@@ -115,11 +142,13 @@ object EffectMapper {
             setSpan(ForegroundColorSpan(Color.WHITE), 0, length, 0)
             setSpan(BackgroundColorSpan(Color.argb(150, 0, 0, 0)), 0, length, 0)
             setSpan(AbsoluteSizeSpan(t.sizeSp, true), 0, length, 0)
+            when (t.font) {
+                TextFont.BOLD -> setSpan(StyleSpan(Typeface.BOLD), 0, length, 0)
+                TextFont.SERIF -> setSpan(TypefaceSpan("serif"), 0, length, 0)
+                TextFont.MONO -> setSpan(TypefaceSpan("monospace"), 0, length, 0)
+            }
         }
-        val settings = OverlaySettings.Builder()
-            .setBackgroundFrameAnchor(0f, -0.82f)
-            .setOverlayFrameAnchor(0f, -1f)
-            .build()
+        val settings = overlaySettingsFor(t.position)
         val overlay: TextureOverlay = object : TextOverlay() {
             override fun getText(presentationTimeUs: Long): SpannableString =
                 if (presentationTimeUs in t.startMicros..t.endMicros) {
@@ -131,6 +160,45 @@ object EffectMapper {
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
         }
         return OverlayEffect(ImmutableList.of(overlay))
+    }
+
+    private fun mapSticker(s: StickerEffect): Media3Effect {
+        val spannable = SpannableString(s.sticker).apply {
+            setSpan(AbsoluteSizeSpan(s.sizeSp, true), 0, length, 0)
+        }
+        val settings = overlaySettingsFor(s.position)
+        val overlay: TextureOverlay = object : TextOverlay() {
+            override fun getText(presentationTimeUs: Long): SpannableString =
+                if (presentationTimeUs in s.startMicros..s.endMicros) {
+                    spannable
+                } else {
+                    SpannableString("")
+                }
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
+        }
+        return OverlayEffect(ImmutableList.of(overlay))
+    }
+
+    private fun overlaySettingsFor(position: OverlayPosition): OverlaySettings {
+        val (backgroundX, backgroundY) = when (position) {
+            OverlayPosition.TOP -> 0f to 0.82f
+            OverlayPosition.CENTER -> 0f to 0f
+            OverlayPosition.BOTTOM -> 0f to -0.82f
+            OverlayPosition.TOP_LEFT -> -0.82f to 0.82f
+            OverlayPosition.TOP_RIGHT -> 0.82f to 0.82f
+        }
+        val (overlayX, overlayY) = when (position) {
+            OverlayPosition.TOP -> 0f to 1f
+            OverlayPosition.CENTER -> 0f to 0f
+            OverlayPosition.BOTTOM -> 0f to -1f
+            OverlayPosition.TOP_LEFT -> -1f to 1f
+            OverlayPosition.TOP_RIGHT -> 1f to 1f
+        }
+        return OverlaySettings.Builder()
+            .setBackgroundFrameAnchor(backgroundX, backgroundY)
+            .setOverlayFrameAnchor(overlayX, overlayY)
+            .build()
     }
 }
 

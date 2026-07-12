@@ -33,7 +33,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,8 +70,13 @@ import androidx.media3.ui.PlayerView
 import com.openvideo.core.model.AspectRatio
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.core.model.NormalizedPoint
+import com.openvideo.core.model.OverlayPosition
+import com.openvideo.core.model.TextFont
 import com.openvideo.feature.editor.DetectedBox
 import com.openvideo.feature.editor.R
+import com.openvideo.feature.editor.StickerOverlayState
+import com.openvideo.feature.editor.TextOverlayState
+import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -83,7 +90,8 @@ fun PreviewSurface(
     aspectCrop: AspectRatio,
     activeFilter: FilterPreset,
     filterIntensity: Float,
-    textOverlay: String?,
+    textOverlay: TextOverlayState?,
+    stickerOverlay: StickerOverlayState?,
     onTapAt: (NormalizedPoint) -> Unit,
     onDetectionTap: (Int) -> Unit,
     onImportClick: () -> Unit,
@@ -93,6 +101,7 @@ fun PreviewSurface(
 ) {
     val textMeasurer = rememberTextMeasurer()
     var videoAspectRatio by remember { mutableStateOf(player.videoAspectRatioOrDefault()) }
+    var previewPositionMicros by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -103,6 +112,13 @@ fun PreviewSurface(
         player.addListener(listener)
         videoAspectRatio = player.videoAspectRatioOrDefault()
         onDispose { player.removeListener(listener) }
+    }
+
+    LaunchedEffect(player, hasVideo) {
+        while (hasVideo) {
+            previewPositionMicros = player.currentPosition.coerceAtLeast(0L) * 1_000L
+            delay(100)
+        }
     }
 
     Box(
@@ -232,8 +248,11 @@ fun PreviewSurface(
                                 onDetectionTap = onDetectionTap,
                             )
                         }
-                        textOverlay?.let { text ->
+                        textOverlay?.takeIf { previewPositionMicros in it.startMicros..it.endMicros }?.let { text ->
                             TextPreviewOverlay(text = text)
+                        }
+                        stickerOverlay?.takeIf { previewPositionMicros in it.startMicros..it.endMicros }?.let { sticker ->
+                            StickerPreviewOverlay(sticker = sticker)
                         }
                     }
                     if (aspectCrop != AspectRatio.ORIGINAL) {
@@ -304,6 +323,10 @@ private fun BoxScope.FilterPreviewOverlay(
         FilterPreset.VINTAGE -> Color(0xFFB97835).copy(alpha = 0.22f * k)
         FilterPreset.MONO -> Color(0xFF8E8E8E).copy(alpha = 0.34f * k)
         FilterPreset.FADE -> Color.White.copy(alpha = 0.20f * k)
+        FilterPreset.CINEMA -> Color(0xFF203CFF).copy(alpha = 0.14f * k)
+        FilterPreset.GOLD -> Color(0xFFFFB52E).copy(alpha = 0.20f * k)
+        FilterPreset.TEAL -> Color(0xFF00D7C8).copy(alpha = 0.17f * k)
+        FilterPreset.ROSE -> Color(0xFFFF4F9A).copy(alpha = 0.16f * k)
         FilterPreset.NONE -> Color.Transparent
     }
     Canvas(
@@ -402,19 +425,44 @@ private fun EmptyState(
 }
 
 @Composable
-private fun BoxScope.TextPreviewOverlay(text: String) {
+private fun BoxScope.TextPreviewOverlay(text: TextOverlayState) {
     Text(
-        text = text,
+        text = text.text,
         color = Color.White,
-        fontSize = 28.sp,
-        fontWeight = FontWeight.Bold,
+        fontSize = text.sizeSp.sp,
+        fontWeight = when (text.font) {
+            TextFont.BOLD -> FontWeight.Bold
+            TextFont.SERIF -> FontWeight.SemiBold
+            TextFont.MONO -> FontWeight.Medium
+        },
         modifier = Modifier
             .padding(20.dp)
-            .align(Alignment.BottomCenter)
+            .align(text.position.previewAlignment())
             .background(Color(0x99000000))
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
 }
+
+@Composable
+private fun BoxScope.StickerPreviewOverlay(sticker: StickerOverlayState) {
+    Text(
+        text = sticker.sticker,
+        color = Color.White,
+        fontSize = sticker.sizeSp.sp,
+        modifier = Modifier
+            .padding(20.dp)
+            .align(sticker.position.previewAlignment()),
+    )
+}
+
+private fun OverlayPosition.previewAlignment(): Alignment =
+    when (this) {
+        OverlayPosition.TOP -> Alignment.TopCenter
+        OverlayPosition.CENTER -> Alignment.Center
+        OverlayPosition.BOTTOM -> Alignment.BottomCenter
+        OverlayPosition.TOP_LEFT -> Alignment.TopStart
+        OverlayPosition.TOP_RIGHT -> Alignment.TopEnd
+    }
 
 @Composable
 private fun FocusPointOverlay(

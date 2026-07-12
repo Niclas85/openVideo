@@ -129,6 +129,7 @@ fun EditorScreen(
                         activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
                         filterIntensity = if (state.previewOriginal) 1f else state.filterIntensity,
                         textOverlay = if (state.previewOriginal) null else state.textOverlay,
+                        stickerOverlay = if (state.previewOriginal) null else state.stickerOverlay,
                         onTapAt = viewModel::onPreviewTap,
                         onDetectionTap = viewModel::onDetectionTap,
                         onImportClick = onImportClick,
@@ -155,6 +156,7 @@ fun EditorScreen(
                         autoOptimizeEnabled = state.autoOptimizeEnabled,
                         stabilizationEnabled = state.stabilizationEnabled,
                         textOverlay = state.textOverlay,
+                        stickerOverlay = state.stickerOverlay,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -177,6 +179,7 @@ fun EditorScreen(
                         trimInMicros = state.trimInMicros,
                         trimOutMicros = state.trimOutMicros,
                         textOverlay = state.textOverlay,
+                        stickerOverlay = state.stickerOverlay,
                         autoOptimizeEnabled = state.autoOptimizeEnabled,
                         stabilizationEnabled = state.stabilizationEnabled,
                         followObjectActive = state.detectedBoxes.isNotEmpty(),
@@ -207,6 +210,17 @@ fun EditorScreen(
                         onResetSpeed = viewModel::resetSpeed,
                         onResetFilter = viewModel::resetFilter,
                         onResetFormat = viewModel::resetFormat,
+                        onTextChange = viewModel::setTextOverlayText,
+                        onTextSizeChange = viewModel::setTextOverlaySize,
+                        onTextPositionChange = viewModel::setTextOverlayPosition,
+                        onTextFontChange = viewModel::setTextOverlayFont,
+                        onTextStartToPlayhead = viewModel::setTextOverlayStartToPlayhead,
+                        onTextEndToPlayhead = viewModel::setTextOverlayEndToPlayhead,
+                        onStickerChange = viewModel::setSticker,
+                        onStickerSizeChange = viewModel::setStickerSize,
+                        onStickerPositionChange = viewModel::setStickerPosition,
+                        onStickerStartToPlayhead = viewModel::setStickerStartToPlayhead,
+                        onStickerEndToPlayhead = viewModel::setStickerEndToPlayhead,
                     )
                 }
             }
@@ -226,6 +240,7 @@ fun EditorScreen(
                     activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
                     filterIntensity = if (state.previewOriginal) 1f else state.filterIntensity,
                     textOverlay = if (state.previewOriginal) null else state.textOverlay,
+                    stickerOverlay = if (state.previewOriginal) null else state.stickerOverlay,
                     onTapAt = viewModel::onPreviewTap,
                     onDetectionTap = viewModel::onDetectionTap,
                     onImportClick = onImportClick,
@@ -254,6 +269,7 @@ fun EditorScreen(
                     autoOptimizeEnabled = state.autoOptimizeEnabled,
                     stabilizationEnabled = state.stabilizationEnabled,
                     textOverlay = state.textOverlay,
+                    stickerOverlay = state.stickerOverlay,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Box(
@@ -276,6 +292,7 @@ fun EditorScreen(
                         trimInMicros = state.trimInMicros,
                         trimOutMicros = state.trimOutMicros,
                         textOverlay = state.textOverlay,
+                        stickerOverlay = state.stickerOverlay,
                         autoOptimizeEnabled = state.autoOptimizeEnabled,
                         stabilizationEnabled = state.stabilizationEnabled,
                         followObjectActive = state.detectedBoxes.isNotEmpty(),
@@ -306,6 +323,17 @@ fun EditorScreen(
                         onResetSpeed = viewModel::resetSpeed,
                         onResetFilter = viewModel::resetFilter,
                         onResetFormat = viewModel::resetFormat,
+                        onTextChange = viewModel::setTextOverlayText,
+                        onTextSizeChange = viewModel::setTextOverlaySize,
+                        onTextPositionChange = viewModel::setTextOverlayPosition,
+                        onTextFontChange = viewModel::setTextOverlayFont,
+                        onTextStartToPlayhead = viewModel::setTextOverlayStartToPlayhead,
+                        onTextEndToPlayhead = viewModel::setTextOverlayEndToPlayhead,
+                        onStickerChange = viewModel::setSticker,
+                        onStickerSizeChange = viewModel::setStickerSize,
+                        onStickerPositionChange = viewModel::setStickerPosition,
+                        onStickerStartToPlayhead = viewModel::setStickerStartToPlayhead,
+                        onStickerEndToPlayhead = viewModel::setStickerEndToPlayhead,
                     )
                 }
             }

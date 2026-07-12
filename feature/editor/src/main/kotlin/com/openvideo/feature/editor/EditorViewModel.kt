@@ -28,13 +28,17 @@ import com.openvideo.core.model.Effect
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.core.model.FloatKeyframe
 import com.openvideo.core.model.NormalizedPoint
+import com.openvideo.core.model.OverlayPosition
 import com.openvideo.core.model.PointKeyframe
 import com.openvideo.core.model.Project
 import com.openvideo.core.model.SpeedRamp
+import com.openvideo.core.model.StickerEffect
 import com.openvideo.core.model.TextEffect
+import com.openvideo.core.model.TextFont
 import com.openvideo.core.model.Track
 import com.openvideo.core.model.TrackKind
 import com.openvideo.core.model.Zoom
+import com.openvideo.core.model.shiftedBy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +49,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -65,6 +71,7 @@ private const val STABILIZE_MAX_SAMPLES = 120
 private const val STABILIZE_SAMPLE_STEP_MICROS = 450_000L
 private const val PROCESS_OPTIMIZE = "Optimieren"
 private const val PROCESS_STABILIZE = "Stabilisieren"
+private const val PROCESS_FOLLOW = "Folgen"
 
 data class EditorUiState(
     val project: Project? = null,
@@ -88,7 +95,8 @@ data class EditorUiState(
     val exportError: String? = null,
     val trimInMicros: Long = 0L,
     val trimOutMicros: Long = 0L,
-    val textOverlay: String? = null,
+    val textOverlay: TextOverlayState? = null,
+    val stickerOverlay: StickerOverlayState? = null,
     val detectedBoxes: List<DetectedBox> = emptyList(),
     val followingBoxIndex: Int? = null,
     val calculatedFollowKeyframes: List<FollowKeyframe> = emptyList(),
@@ -129,7 +137,8 @@ private data class EditSnapshot(
     val stabilizationKeyframes: List<StabilizationKeyframe>,
     val trimInMicros: Long,
     val trimOutMicros: Long,
-    val textOverlay: String?,
+    val textOverlay: TextOverlayState?,
+    val stickerOverlay: StickerOverlayState?,
     val detectedBoxes: List<DetectedBox>,
     val followingBoxIndex: Int?,
     val calculatedFollowKeyframes: List<FollowKeyframe>,
@@ -144,6 +153,23 @@ data class TimelineState(
 
 data class Selection(
     val focusPoint: NormalizedPoint,
+)
+
+data class TextOverlayState(
+    val text: String = "openVideo",
+    val sizeSp: Int = 42,
+    val position: OverlayPosition = OverlayPosition.BOTTOM,
+    val font: TextFont = TextFont.BOLD,
+    val startMicros: Long = 0L,
+    val endMicros: Long = Long.MAX_VALUE,
+)
+
+data class StickerOverlayState(
+    val sticker: String = "⭐",
+    val sizeSp: Int = 72,
+    val position: OverlayPosition = OverlayPosition.TOP_RIGHT,
+    val startMicros: Long = 0L,
+    val endMicros: Long = Long.MAX_VALUE,
 )
 
 data class DetectedBox(
@@ -195,6 +221,7 @@ sealed interface ContextAction {
     data object RemoveAudio : ContextAction
     data class ApplyFilter(val preset: FilterPreset) : ContextAction
     data object AddText : ContextAction
+    data object AddSticker : ContextAction
     data object ExportFrame : ContextAction
     data object ToggleOptimize : ContextAction
     data object ToggleStabilize : ContextAction
@@ -228,6 +255,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var followPreviewJob: Job? = null
     private var speedPreviewJob: Job? = null
     private var processingJob: Job? = null
+    private var optimizeJob: Job? = null
+    private var stabilizeJob: Job? = null
+    private val processingMutex = Mutex()
     private var trackedBox: DetectedBox? = null
     private var trackedLabel: String = ""
     private val undoStack = ArrayDeque<EditSnapshot>()
@@ -424,6 +454,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 trimInMicros = 0L,
                 trimOutMicros = 0L,
                 textOverlay = null,
+                stickerOverlay = null,
                 detectedBoxes = emptyList(),
                 followingBoxIndex = null,
                 calculatedFollowKeyframes = emptyList(),
@@ -460,6 +491,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         followCalculationJob?.cancel()
         followPreviewJob?.cancel()
         processingJob?.cancel()
+        optimizeJob?.cancel()
+        stabilizeJob?.cancel()
         runCatching {
             engine.playback.player.stop()
             engine.playback.player.clearMediaItems()
@@ -508,6 +541,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 trimInMicros = snapshot.trimInMicros,
                 trimOutMicros = snapshot.trimOutMicros,
                 textOverlay = snapshot.textOverlay,
+                stickerOverlay = snapshot.stickerOverlay,
                 detectedBoxes = snapshot.detectedBoxes,
                 followingBoxIndex = snapshot.followingBoxIndex,
                 calculatedFollowKeyframes = snapshot.calculatedFollowKeyframes,
@@ -559,7 +593,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 rememberUndo()
                 _state.update {
                     it.copy(
-                        textOverlay = if (it.textOverlay == null) "openVideo" else null,
+                        textOverlay = if (it.textOverlay == null) {
+                            val range = defaultOverlayRange()
+                            TextOverlayState(startMicros = range.first, endMicros = range.second)
+                        } else {
+                            null
+                        },
+                        selection = null,
+                    )
+                }
+                applyEffectsToPreview()
+            }
+            ContextAction.AddSticker -> {
+                rememberUndo()
+                _state.update {
+                    it.copy(
+                        stickerOverlay = if (it.stickerOverlay == null) {
+                            val range = defaultOverlayRange()
+                            StickerOverlayState(startMicros = range.first, endMicros = range.second)
+                        } else {
+                            null
+                        },
                         selection = null,
                     )
                 }
@@ -701,14 +755,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetFilter() {
         rememberUndo()
-        processingJob?.cancel()
+        optimizeJob?.cancel()
         _state.update {
             it.copy(
                 activeFilter = FilterPreset.NONE,
                 filterIntensity = 1f,
                 autoOptimizeEnabled = false,
-                processingProgressPercent = null,
-                processingLabel = null,
+                processingProgressPercent = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingProgressPercent,
+                processingLabel = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingLabel,
             )
         }
         applyEffectsToPreview()
@@ -724,14 +778,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun toggleOptimize() {
         if (_state.value.autoOptimizeEnabled) {
-            processingJob?.cancel()
+            optimizeJob?.cancel()
             _state.update {
                 it.copy(
                     autoOptimizeEnabled = false,
                     activeFilter = FilterPreset.NONE,
                     filterIntensity = 1f,
-                    processingProgressPercent = null,
-                    processingLabel = null,
+                    processingProgressPercent = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingProgressPercent,
+                    processingLabel = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingLabel,
                 )
             }
             applyEffectsToPreview()
@@ -745,13 +799,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun toggleStabilize() {
         if (_state.value.stabilizationEnabled) {
             rememberUndo()
-            processingJob?.cancel()
+            stabilizeJob?.cancel()
             _state.update {
                 it.copy(
                     stabilizationEnabled = false,
                     stabilizationKeyframes = emptyList(),
-                    processingProgressPercent = null,
-                    processingLabel = null,
+                    processingProgressPercent = if (it.processingLabel == PROCESS_STABILIZE) null else it.processingProgressPercent,
+                    processingLabel = if (it.processingLabel == PROCESS_STABILIZE) null else it.processingLabel,
                 )
             }
             applyEffectsToPreview()
@@ -764,9 +818,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun calculateOptimization() {
         val uri = sourceUri() ?: return
-        processingJob?.cancel()
+        optimizeJob?.cancel()
         val app = getApplication<Application>()
         val job = viewModelScope.launch {
+            processingMutex.withLock {
             try {
                 val sampleTimes = analysisSampleTimes(
                     startMicros = _state.value.trimInMicros,
@@ -813,19 +868,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _events.tryEmit(EditorEvent.ShowToast("Optimieren fehlgeschlagen"))
             } finally {
-                if (processingJob === coroutineContext[Job]) {
-                    processingJob = null
+                if (optimizeJob === coroutineContext[Job]) {
+                    optimizeJob = null
                 }
             }
+            }
         }
+        optimizeJob = job
         processingJob = job
     }
 
     private fun calculateStabilization() {
         val uri = sourceUri() ?: return
-        processingJob?.cancel()
+        stabilizeJob?.cancel()
         val app = getApplication<Application>()
         val job = viewModelScope.launch {
+            processingMutex.withLock {
             try {
                 val sampleTimes = stabilizationSampleTimes(
                     startMicros = _state.value.trimInMicros,
@@ -876,11 +934,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _events.tryEmit(EditorEvent.ShowToast("Stabilisieren fehlgeschlagen"))
             } finally {
-                if (processingJob === coroutineContext[Job]) {
-                    processingJob = null
+                if (stabilizeJob === coroutineContext[Job]) {
+                    stabilizeJob = null
                 }
             }
+            }
         }
+        stabilizeJob = job
         processingJob = job
     }
 
@@ -908,8 +968,129 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearTextOverlay() {
+        rememberUndo()
         _state.update { it.copy(textOverlay = null) }
         applyEffectsToPreview()
+    }
+
+    fun setTextOverlayText(value: String) {
+        val clean = value.take(60)
+        _state.update {
+            it.copy(textOverlay = (it.textOverlay ?: TextOverlayState()).copy(text = clean))
+        }
+        applyEffectsToPreview()
+    }
+
+    fun setTextOverlaySize(value: Float) {
+        val size = value.toInt().coerceIn(18, 96)
+        _state.update {
+            it.copy(textOverlay = (it.textOverlay ?: TextOverlayState()).copy(sizeSp = size))
+        }
+        applyEffectsToPreview()
+    }
+
+    fun setTextOverlayPosition(position: OverlayPosition) {
+        rememberUndo()
+        _state.update {
+            it.copy(textOverlay = (it.textOverlay ?: TextOverlayState()).copy(position = position))
+        }
+        applyEffectsToPreview()
+    }
+
+    fun setTextOverlayFont(font: TextFont) {
+        rememberUndo()
+        _state.update {
+            it.copy(textOverlay = (it.textOverlay ?: TextOverlayState()).copy(font = font))
+        }
+        applyEffectsToPreview()
+    }
+
+    fun setTextOverlayStartToPlayhead() {
+        rememberUndo()
+        val start = currentPlayheadMicros()
+        _state.update {
+            val current = it.textOverlay ?: TextOverlayState()
+            it.copy(
+                textOverlay = current.copy(
+                    startMicros = start,
+                    endMicros = current.endMicros.coerceAtLeast(start + 250_000L),
+                ),
+            )
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Text-Start gesetzt"))
+    }
+
+    fun setTextOverlayEndToPlayhead() {
+        rememberUndo()
+        val end = currentPlayheadMicros()
+        _state.update {
+            val current = it.textOverlay ?: TextOverlayState()
+            it.copy(
+                textOverlay = current.copy(
+                    startMicros = current.startMicros.coerceAtMost((end - 250_000L).coerceAtLeast(0L)),
+                    endMicros = end.coerceAtLeast(current.startMicros + 250_000L),
+                ),
+            )
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Text-Ende gesetzt"))
+    }
+
+    fun setSticker(value: String) {
+        rememberUndo()
+        _state.update {
+            it.copy(stickerOverlay = (it.stickerOverlay ?: StickerOverlayState()).copy(sticker = value))
+        }
+        applyEffectsToPreview()
+    }
+
+    fun setStickerSize(value: Float) {
+        val size = value.toInt().coerceIn(32, 120)
+        _state.update {
+            it.copy(stickerOverlay = (it.stickerOverlay ?: StickerOverlayState()).copy(sizeSp = size))
+        }
+        applyEffectsToPreview()
+    }
+
+    fun setStickerPosition(position: OverlayPosition) {
+        rememberUndo()
+        _state.update {
+            it.copy(stickerOverlay = (it.stickerOverlay ?: StickerOverlayState()).copy(position = position))
+        }
+        applyEffectsToPreview()
+    }
+
+    fun setStickerStartToPlayhead() {
+        rememberUndo()
+        val start = currentPlayheadMicros()
+        _state.update {
+            val current = it.stickerOverlay ?: StickerOverlayState()
+            it.copy(
+                stickerOverlay = current.copy(
+                    startMicros = start,
+                    endMicros = current.endMicros.coerceAtLeast(start + 250_000L),
+                ),
+            )
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Sticker-Start gesetzt"))
+    }
+
+    fun setStickerEndToPlayhead() {
+        rememberUndo()
+        val end = currentPlayheadMicros()
+        _state.update {
+            val current = it.stickerOverlay ?: StickerOverlayState()
+            it.copy(
+                stickerOverlay = current.copy(
+                    startMicros = current.startMicros.coerceAtMost((end - 250_000L).coerceAtLeast(0L)),
+                    endMicros = end.coerceAtLeast(current.startMicros + 250_000L),
+                ),
+            )
+        }
+        applyEffectsToPreview()
+        _events.tryEmit(EditorEvent.ShowToast("Sticker-Ende gesetzt"))
     }
 
     private fun onFollowObject() {
@@ -1124,12 +1305,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (s.textOverlay != null) {
                 add(makeText(s.textOverlay))
             }
+            if (s.stickerOverlay != null) {
+                add(makeSticker(s.stickerOverlay))
+            }
         }
-        if (effects == lastAppliedEffects) return
-        lastAppliedEffects = effects
+        val previewEffects = effects.shiftedBy(-s.trimInMicros)
+        if (previewEffects == lastAppliedEffects) return
+        lastAppliedEffects = previewEffects
         Log.d(TAG, "applyEffects: ${effects.size} effects -> ${effects.map { it::class.simpleName }}")
         persistEditState(effects, s)
-        engine.playback.applyEffects(effects)
+        engine.playback.applyEffects(previewEffects)
     }
 
     private fun persistEditState(effects: List<Effect>, state: EditorUiState) {
@@ -1152,7 +1337,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun updateTrim(trimInMicros: Long, trimOutMicros: Long) {
         rememberUndo()
-        stopObjectTracking()
         speedPreviewJob?.cancel()
         val project = _state.value.project ?: return
         val durationMicros = currentDurationMicros()
@@ -1169,19 +1353,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 project = updated,
                 trimInMicros = safeIn,
                 trimOutMicros = safeOut,
-                detectedBoxes = emptyList(),
-                followingBoxIndex = null,
-                calculatedFollowKeyframes = emptyList(),
-                followZoomMultiplier = 1f,
-                stabilizationKeyframes = emptyList(),
-                zoomKeyframes = emptyList(),
-                speedKeyframes = emptyList(),
-                selection = null,
-                zoomStartMicros = 0L,
             )
         }
         applyTrimToPlayer(safeIn, safeOut)
         applyEffectsToPreview()
+        if (_state.value.calculatedFollowKeyframes.isNotEmpty()) {
+            startFollowPreviewPlayback()
+        }
     }
 
     private fun applyTrimToPlayer(trimInMicros: Long, trimOutMicros: Long) {
@@ -1324,10 +1502,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         intensity = intensity,
     )
 
-    private fun makeText(text: String): Effect = TextEffect(
-        startMicros = 0L,
-        endMicros = Long.MAX_VALUE,
-        text = text,
+    private fun makeText(text: TextOverlayState): Effect = TextEffect(
+        startMicros = text.startMicros,
+        endMicros = text.endMicros,
+        text = text.text.ifBlank { "Text" },
+        sizeSp = text.sizeSp,
+        position = text.position,
+        font = text.font,
+    )
+
+    private fun makeSticker(sticker: StickerOverlayState): Effect = StickerEffect(
+        startMicros = sticker.startMicros,
+        endMicros = sticker.endMicros,
+        sticker = sticker.sticker,
+        sizeSp = sticker.sizeSp,
+        position = sticker.position,
     )
 
     private fun sourceUri(): Uri? =
@@ -1343,11 +1532,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         trackingJob?.cancel()
         followCalculationJob?.cancel()
         followPreviewJob?.cancel()
-        processingJob?.cancel()
         trackingJob = null
         followCalculationJob = null
         followPreviewJob = null
-        processingJob = null
         trackedBox = null
         trackedLabel = ""
     }
@@ -1376,26 +1563,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         detecting = true,
                         processingProgressPercent = 0,
-                        processingLabel = "Folgen",
+                        processingLabel = PROCESS_FOLLOW,
                         followingBoxIndex = 0,
                         detectedBoxes = listOf(initialBox),
                         selection = Selection(initialBox.centerPoint()),
                     )
                 }
 
-                val result = withContext(Dispatchers.IO) {
-                    buildFollowKeyframes(
-                        app = app,
-                        uri = uri,
-                        sampleTimes = sampleTimes,
-                        trimInMicros = trimIn,
-                        initialBox = initialBox,
-                        onProgress = { percent ->
-                            _state.update { current ->
-                                current.copy(processingProgressPercent = percent.coerceIn(0, 100))
-                            }
-                        },
-                    )
+                val result = processingMutex.withLock {
+                    withContext(Dispatchers.IO) {
+                        buildFollowKeyframes(
+                            app = app,
+                            uri = uri,
+                            sampleTimes = sampleTimes,
+                            trimInMicros = trimIn,
+                            initialBox = initialBox,
+                            onProgress = { percent ->
+                                _state.update { current ->
+                                    if (current.processingLabel == PROCESS_FOLLOW) {
+                                        current.copy(processingProgressPercent = percent.coerceIn(0, 100))
+                                    } else {
+                                        current
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
 
                 if (!isActive) return@launch
@@ -1654,6 +1847,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         Log.d(TAG, "onCleared")
         stopObjectTracking()
         processingJob?.cancel()
+        optimizeJob?.cancel()
+        stabilizeJob?.cancel()
         detector.close()
         engine.release()
         super.onCleared()
@@ -1668,6 +1863,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun currentDurationMicros(): Long =
         (engine.playback.player.duration.takeIf { it > 0L } ?: 0L) * 1_000L +
             _state.value.trimInMicros
+
+    private fun defaultOverlayRange(): Pair<Long, Long> {
+        val start = currentPlayheadMicros().coerceAtLeast(0L)
+        val visibleDuration = (engine.playback.player.duration.takeIf { it > 0L } ?: 0L) * 1_000L
+        val fallbackEnd = start + 5_000_000L
+        val end = if (visibleDuration > 0L) {
+            fallbackEnd.coerceAtMost(visibleDuration).coerceAtLeast(start + 500_000L)
+        } else {
+            fallbackEnd
+        }
+        return start to end
+    }
 }
 
 private fun Project.updateFirstClip(update: (Clip) -> Clip): Project =
@@ -1702,6 +1909,7 @@ private fun EditorUiState.toSnapshot(): EditSnapshot =
         trimInMicros = trimInMicros,
         trimOutMicros = trimOutMicros,
         textOverlay = textOverlay,
+        stickerOverlay = stickerOverlay,
         detectedBoxes = detectedBoxes,
         followingBoxIndex = followingBoxIndex,
         calculatedFollowKeyframes = calculatedFollowKeyframes,
