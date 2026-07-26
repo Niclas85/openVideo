@@ -13,8 +13,13 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import com.openvideo.core.engine.effects.EffectMapper
 import com.openvideo.core.model.AudioMute
+import com.openvideo.core.model.AspectCrop
+import com.openvideo.core.model.Clip
+import com.openvideo.core.model.Easing
+import com.openvideo.core.model.FloatKeyframe
 import com.openvideo.core.model.Project
-import com.openvideo.core.model.shiftedBy
+import com.openvideo.core.model.SpeedRamp
+import com.openvideo.core.model.TrackKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -31,12 +36,21 @@ class Exporter(private val context: Context) {
     ): ExportResult = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont ->
             val editedItems = project.tracks
-                .flatMap { it.clips }
-                .map { clip ->
+                .filter { it.kind == TrackKind.VIDEO }
+                .flatMap { track -> track.clips.map { clip -> track to clip } }
+                .sortedBy { (_, clip) -> clip.timelineStartMicros }
+                .map { (track, clip) ->
+                    val outputDimensions = clip.effects
+                        .filterIsInstance<AspectCrop>()
+                        .lastOrNull()
+                        ?.target
+                        ?.let(project.canvas::exportDimensionsFor)
                     val mappedEffects = EffectMapper.mapForExport(
-                        clip.effects.shiftedBy(-clip.sourceInMicros),
+                        clip.effectsForExport(),
+                        outputDimensions = outputDimensions,
                     )
                     val shouldRemoveAudio = removeAudio ||
+                        track.muted ||
                         clip.volume <= 0f ||
                         clip.effects.any { it is AudioMute }
                     val mediaItem = MediaItem.Builder()
@@ -85,3 +99,20 @@ class Exporter(private val context: Context) {
         }
     }
 }
+
+internal fun Clip.effectsForExport() =
+    if (effects.any { it is SpeedRamp } || kotlin.math.abs(speed - 1f) < 0.001f) {
+        effects
+    } else {
+        effects + SpeedRamp(
+            startMicros = 0L,
+            endMicros = sourceDurationMicros.takeIf { it > 0L } ?: Long.MAX_VALUE,
+            factorKeyframes = listOf(
+                FloatKeyframe(
+                    timeMicros = 0L,
+                    value = speed.coerceIn(0.25f, 4f),
+                    easing = Easing.LINEAR,
+                ),
+            ),
+        )
+    }

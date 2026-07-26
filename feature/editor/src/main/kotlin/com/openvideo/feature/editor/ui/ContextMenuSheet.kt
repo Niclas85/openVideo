@@ -106,6 +106,7 @@ fun ContextMenuSheet(
     onStickerPositionChange: (OverlayPosition) -> Unit,
     onStickerStartToPlayhead: () -> Unit,
     onStickerEndToPlayhead: () -> Unit,
+    onContinuousEditFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!hasVideo) return
@@ -314,6 +315,7 @@ fun ContextMenuSheet(
             Slider(
                 value = zoomFactor,
                 onValueChange = onZoomChange,
+                onValueChangeFinished = onContinuousEditFinished,
                 valueRange = 1f..5f,
                 colors = sliderColors(MenuColors.Zoom),
                 modifier = Modifier.semantics { contentDescription = "zoom_slider" },
@@ -347,6 +349,7 @@ fun ContextMenuSheet(
             Slider(
                 value = playbackSpeed,
                 onValueChange = onSpeedChange,
+                onValueChangeFinished = onContinuousEditFinished,
                 valueRange = 0.25f..4f,
                 steps = 14,
                 colors = sliderColors(MenuColors.Speed),
@@ -461,6 +464,7 @@ fun ContextMenuSheet(
                 Slider(
                     value = text.sizeSp.toFloat(),
                     onValueChange = onTextSizeChange,
+                    onValueChangeFinished = onContinuousEditFinished,
                     valueRange = 18f..96f,
                     colors = sliderColors(MenuColors.Text),
                     modifier = Modifier.semantics { contentDescription = "text_size_slider" },
@@ -541,6 +545,7 @@ fun ContextMenuSheet(
                 Slider(
                     value = sticker.sizeSp.toFloat(),
                     onValueChange = onStickerSizeChange,
+                    onValueChangeFinished = onContinuousEditFinished,
                     valueRange = 32f..120f,
                     colors = sliderColors(MenuColors.Sticker),
                     modifier = Modifier.semantics { contentDescription = "sticker_size_slider" },
@@ -591,6 +596,7 @@ fun ContextMenuSheet(
                 Slider(
                     value = filterIntensity,
                     onValueChange = onIntensityChange,
+                    onValueChangeFinished = onContinuousEditFinished,
                     valueRange = 0f..2f,
                     colors = sliderColors(MenuColors.Filter),
                     modifier = Modifier.semantics { contentDescription = "intensity_slider" },

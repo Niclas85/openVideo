@@ -20,6 +20,12 @@ Real device screen recording: [demo-screenrecord.mp4](playstore/media/demo-scree
 - **Frame export:** save a single frame from the current timeline position.
 - **Optimize and stabilize:** run heavier processing steps with progress feedback.
 - **Local by design:** the app currently has no Internet permission in the Android manifest.
+- **Save, load and recovery:** saved projects can be selected in the editor, and the
+  last complete edit is restored after an app restart.
+- **Deterministic formats:** non-original aspect ratios are exported at even,
+  canvas-bounded pixel dimensions suitable for common video encoders.
+- **Gallery export:** finished videos and frames are stored in `Movies/openVideo` or
+  `Pictures/openVideo` on Android 10 and newer.
 - **Open source:** Apache 2.0 license, Kotlin and Jetpack Compose.
 
 ## Who it is for
@@ -91,6 +97,8 @@ Run tests:
 .\gradlew test
 .\gradlew lint
 ```
+
+On macOS and Linux, use `./gradlew` instead of `.\gradlew`.
 
 ## Open-source marketing checklist
 

@@ -39,6 +39,7 @@ import com.openvideo.core.model.StickerEffect
 import com.openvideo.core.model.TextEffect
 import com.openvideo.core.model.TextFont
 import com.openvideo.core.model.Zoom
+import com.openvideo.core.engine.ExportDimensions
 import androidx.media3.transformer.Effects as TransformerEffects
 import androidx.media3.common.Effect as Media3Effect
 
@@ -57,7 +58,10 @@ object EffectMapper {
         }
     }
 
-    fun mapForExport(effects: List<Effect>): MappedEffects {
+    fun mapForExport(
+        effects: List<Effect>,
+        outputDimensions: ExportDimensions? = null,
+    ): MappedEffects {
         val audioProcessors = mutableListOf<AudioProcessor>()
         val videoEffects = mutableListOf<Media3Effect>()
         effects.forEach { effect ->
@@ -68,6 +72,16 @@ object EffectMapper {
                     )
                     audioProcessors += pair.first
                     videoEffects += pair.second
+                }
+                is AspectCrop -> {
+                    val presentation = outputDimensions?.let { size ->
+                        Presentation.createForWidthAndHeight(
+                            size.width,
+                            size.height,
+                            Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP,
+                        )
+                    } ?: mapAspectCrop(effect)
+                    presentation?.let(videoEffects::add)
                 }
                 else -> map(listOf(effect)).firstOrNull()?.let(videoEffects::add)
             }
@@ -202,11 +216,13 @@ object EffectMapper {
     }
 }
 
+@OptIn(UnstableApi::class)
 data class MappedEffects(
     val audioProcessors: List<AudioProcessor>,
     val videoEffects: List<Media3Effect>,
 )
 
+@OptIn(UnstableApi::class)
 private class AnimatedZoomTransformation(
     zoom: Zoom,
 ) : MatrixTransformation {
@@ -300,6 +316,7 @@ private class AnimatedZoomTransformation(
         }
 }
 
+@OptIn(UnstableApi::class)
 private class KeyframeSpeedProvider(
     speedRamp: SpeedRamp,
 ) : SpeedProvider {

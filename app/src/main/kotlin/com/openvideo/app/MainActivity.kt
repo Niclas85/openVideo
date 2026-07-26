@@ -47,8 +47,11 @@ private fun OpenVideoApp() {
         viewModel.events.collect { event ->
             when (event) {
                 is EditorEvent.ExportFinished -> {
-                    val authority = context.packageName + ".fileprovider"
-                    val uri = FileProvider.getUriForFile(context, authority, event.file)
+                    val uri = event.publishedUri ?: FileProvider.getUriForFile(
+                        context,
+                        context.packageName + ".fileprovider",
+                        event.file,
+                    )
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "video/mp4"
                         putExtra(Intent.EXTRA_STREAM, uri)
@@ -57,8 +60,11 @@ private fun OpenVideoApp() {
                     context.startActivity(Intent.createChooser(send, "Export teilen"))
                 }
                 is EditorEvent.FrameExportFinished -> {
-                    val authority = context.packageName + ".fileprovider"
-                    val uri = FileProvider.getUriForFile(context, authority, event.file)
+                    val uri = event.publishedUri ?: FileProvider.getUriForFile(
+                        context,
+                        context.packageName + ".fileprovider",
+                        event.file,
+                    )
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "image/png"
                         putExtra(Intent.EXTRA_STREAM, uri)

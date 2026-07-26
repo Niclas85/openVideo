@@ -5,7 +5,8 @@ const capabilities = {
     'appium:automationName': 'UiAutomator2',
     'appium:appPackage': 'com.openvideo.app.debug',
     'appium:appActivity': 'com.openvideo.app.MainActivity',
-    'appium:noReset': true,
+    'appium:udid': process.env.APPIUM_UDID || 'emulator-5554',
+    'appium:noReset': false,
     'appium:newCommandTimeout': 120,
 };
 
@@ -37,7 +38,16 @@ async function run() {
         await hint.waitForExist({ timeout: 5000 });
         console.log('  OK: hint visible');
 
-        console.log('--- Test 3: Tap-to-Edit opens context menu ---');
+        console.log('--- Test 3: Bundled test video opens the editor ---');
+        const testVideo = await driver.$('~load_test_video');
+        await testVideo.waitForExist({ timeout: 5000 });
+        await testVideo.click();
+
+        const timeline = await driver.$('~timeline_scrubber');
+        await timeline.waitForExist({ timeout: 10000 });
+        console.log('  OK: timeline visible');
+
+        console.log('--- Test 4: Tap-to-Edit selects a focus point ---');
         const previewSurface = await driver.$('~preview_surface');
         const rect = await previewSurface.getElementRect(previewSurface.elementId);
         const cx = Math.floor(rect.x + rect.width / 2);
@@ -50,12 +60,32 @@ async function run() {
             .perform();
         await driver.pause(500);
 
-        const zoomBtn = await driver.$('~action_zoom');
-        const zoomBtnExists = await zoomBtn.waitForExist({ timeout: 3000 }).then(() => true).catch(() => false);
-        assert(zoomBtnExists, 'expected zoom action button after tap on preview');
-        console.log('  OK: context menu appeared with Zoom action');
+        const followAction = await driver.$('~action_follow');
+        await followAction.waitForExist({ timeout: 5000 });
+        console.log('  OK: editor actions visible after preview tap');
 
-        console.log('--- Test 4: Screenshot ---');
+        console.log('--- Test 5: Save and reopen project ---');
+        const saveProject = await driver.$('~save_project');
+        await saveProject.waitForExist({ timeout: 5000 });
+        await saveProject.click();
+        await driver.pause(1000);
+
+        const loadProject = await driver.$('~load_project');
+        await loadProject.waitForExist({ timeout: 5000 });
+        await loadProject.click();
+
+        const savedProject = await driver.$(
+            '//*[starts-with(@content-desc, "load_saved_project_")]',
+        );
+        await savedProject.waitForExist({ timeout: 5000 });
+        await savedProject.click();
+        const loadedMessage = await driver.$(
+            'android=new UiSelector().textContains("Projekt geladen")',
+        );
+        await loadedMessage.waitForExist({ timeout: 15000 });
+        console.log('  OK: saved project reopened');
+
+        console.log('--- Test 6: Screenshot ---');
         const png = await driver.takeScreenshot();
         const fs = await import('node:fs');
         fs.writeFileSync('smoke-screenshot.png', Buffer.from(png, 'base64'));

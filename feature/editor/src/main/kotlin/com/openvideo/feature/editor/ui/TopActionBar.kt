@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,8 +36,10 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun TopActionBar(
     onImport: () -> Unit,
+    onLoadProject: () -> Unit = {},
     onSaveProject: () -> Unit = {},
     onExport: () -> Unit = {},
+    onCancelExport: () -> Unit = {},
     exporting: Boolean = false,
     canExport: Boolean = false,
 ) {
@@ -85,6 +89,12 @@ fun TopActionBar(
                 Icon(Icons.Default.Add, contentDescription = "Video importieren")
             }
             IconButton(
+                onClick = onLoadProject,
+                modifier = Modifier.semantics { contentDescription = "load_project" },
+            ) {
+                Icon(Icons.Default.FolderOpen, contentDescription = "Projekt laden")
+            }
+            IconButton(
                 onClick = onSaveProject,
                 enabled = canExport,
                 modifier = Modifier.semantics { contentDescription = "save_project" },
@@ -92,12 +102,21 @@ fun TopActionBar(
                 Icon(Icons.Default.Save, contentDescription = "Projekt speichern")
             }
             IconButton(
-                onClick = onExport,
-                enabled = canExport && !exporting,
-                modifier = Modifier.semantics { contentDescription = "export" },
+                onClick = if (exporting) onCancelExport else onExport,
+                enabled = canExport,
+                modifier = Modifier.semantics {
+                    contentDescription = if (exporting) "export_cancel" else "export"
+                },
             ) {
                 if (exporting) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Export abbrechen",
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 } else {
                     Icon(Icons.Default.IosShare, contentDescription = "Exportieren")
                 }

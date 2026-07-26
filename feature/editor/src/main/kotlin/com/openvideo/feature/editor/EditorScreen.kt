@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
@@ -21,7 +22,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,13 +29,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.feature.editor.ui.ContextMenuSheet
 import com.openvideo.feature.editor.ui.PreviewSurface
 import com.openvideo.feature.editor.ui.TimelinePanel
 import com.openvideo.feature.editor.ui.TopActionBar
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun EditorScreen(
@@ -43,13 +48,14 @@ fun EditorScreen(
     onImportClick: () -> Unit = {},
     onLoadTestVideo: () -> Unit = viewModel::loadTestVideo,
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val configuration = LocalConfiguration.current
     val isExpandedWidth = configuration.smallestScreenWidthDp >= 600 ||
         configuration.screenWidthDp >= 840
 
     val snackbarHostState = remember { SnackbarHostState() }
     var exportDialogOpen by remember { mutableStateOf(false) }
+    var projectDialogOpen by remember { mutableStateOf(false) }
     var exportName by remember { mutableStateOf("mein_video") }
 
     LaunchedEffect(viewModel) {
@@ -65,8 +71,13 @@ fun EditorScreen(
         topBar = {
             TopActionBar(
                 onImport = onImportClick,
+                onLoadProject = {
+                    viewModel.refreshSavedProjects()
+                    projectDialogOpen = true
+                },
                 onSaveProject = viewModel::onSaveProject,
                 onExport = { exportDialogOpen = true },
+                onCancelExport = viewModel::cancelExport,
                 exporting = state.exporting,
                 canExport = state.project != null,
             )
@@ -75,6 +86,53 @@ fun EditorScreen(
         containerColor = Color(0xFF090A0F),
         contentColor = Color.White,
     ) { padding ->
+        if (projectDialogOpen) {
+            AlertDialog(
+                onDismissRequest = { projectDialogOpen = false },
+                title = { Text("Projekt laden") },
+                text = {
+                    if (state.savedProjects.isEmpty()) {
+                        Text("Noch keine gespeicherten Projekte vorhanden.")
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            state.savedProjects.forEach { project ->
+                                TextButton(
+                                    onClick = {
+                                        viewModel.loadSavedProject(project.id)
+                                        projectDialogOpen = false
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics {
+                                            contentDescription = "load_saved_project_${project.id}"
+                                        },
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(project.name)
+                                        Text(
+                                            text = project.modifiedAtMillis.asProjectDate(),
+                                            color = Color(0xFF8F94A3),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { projectDialogOpen = false }) {
+                        Text("Schließen")
+                    }
+                },
+            )
+        }
+
         if (exportDialogOpen) {
             AlertDialog(
                 onDismissRequest = { if (!state.exporting) exportDialogOpen = false },
@@ -124,12 +182,8 @@ fun EditorScreen(
                         detectedBoxes = if (state.previewOriginal) emptyList() else state.detectedBoxes,
                         selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
                         selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
-                        zoomFactor = if (state.previewOriginal) 1f else state.zoomFactor,
                         aspectCrop = state.aspectCrop,
                         activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
-                        filterIntensity = if (state.previewOriginal) 1f else state.filterIntensity,
-                        textOverlay = if (state.previewOriginal) null else state.textOverlay,
-                        stickerOverlay = if (state.previewOriginal) null else state.stickerOverlay,
                         onTapAt = viewModel::onPreviewTap,
                         onDetectionTap = viewModel::onDetectionTap,
                         onImportClick = onImportClick,
@@ -221,6 +275,7 @@ fun EditorScreen(
                         onStickerPositionChange = viewModel::setStickerPosition,
                         onStickerStartToPlayhead = viewModel::setStickerStartToPlayhead,
                         onStickerEndToPlayhead = viewModel::setStickerEndToPlayhead,
+                        onContinuousEditFinished = viewModel::finishContinuousEdit,
                     )
                 }
             }
@@ -235,12 +290,8 @@ fun EditorScreen(
                     detectedBoxes = if (state.previewOriginal) emptyList() else state.detectedBoxes,
                     selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
                     selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
-                    zoomFactor = if (state.previewOriginal) 1f else state.zoomFactor,
                     aspectCrop = state.aspectCrop,
                     activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
-                    filterIntensity = if (state.previewOriginal) 1f else state.filterIntensity,
-                    textOverlay = if (state.previewOriginal) null else state.textOverlay,
-                    stickerOverlay = if (state.previewOriginal) null else state.stickerOverlay,
                     onTapAt = viewModel::onPreviewTap,
                     onDetectionTap = viewModel::onDetectionTap,
                     onImportClick = onImportClick,
@@ -334,9 +385,13 @@ fun EditorScreen(
                         onStickerPositionChange = viewModel::setStickerPosition,
                         onStickerStartToPlayhead = viewModel::setStickerStartToPlayhead,
                         onStickerEndToPlayhead = viewModel::setStickerEndToPlayhead,
+                        onContinuousEditFinished = viewModel::finishContinuousEdit,
                     )
                 }
             }
         }
     }
 }
+
+private fun Long.asProjectDate(): String =
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(this))
