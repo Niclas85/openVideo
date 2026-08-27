@@ -1,0 +1,8 @@
+{
+  "locale": "sw",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Fuatilia mada, zoom kwa upole, na uhariri video kwa faragha.",
+  "fullDescription": "Somo lako linasonga. openVideo huiweka kwenye fremu.\n\nopenVideo ni kihariri cha video cha kibinafsi, cha chanzo huria cha Android. Gusa mtu, gari, mnyama au mada nyingine. Programu huhesabu curves za kufuata na kuvuta moja kwa moja kwenye kifaa chako na husaidia kuweka mada katika klipu nzima.\n\nSOMO MOJA KWA MOJA FUATA\nChagua somo lako kwa kugusa mara moja. openVideo huchanganua harakati zake ndani ya nchi na kuunda vidokezo vya kufuata kwa uundaji laini.\n\nKUZA LAINI NA MIPINGO YA KASI\nUnda mabadiliko ya maji badala ya kuruka kwa ghafla. Dhibiti kukuza na kasi ya uchezaji kwenye rekodi ya matukio bila kiolesura cha ngumu cha fremu muhimu.\n\nZANA ZA WAUNDAJI WA SIMU\n• Punguza na kupunguza video\n• Chagua miundo ya Reels, Shorts, na video za kawaida\n• Tumia vichujio na urekebishe ukubwa wao\n• Rejesha kasi ya kucheza\n• Hamisha fremu za video za kibinafsi\n• Hifadhi video kwa jina la faili yako mwenyewe\n• Hifadhi miradi na uifungue tena baadaye\n\nMTAA NA BINAFSI\nVideo zako husalia kwenye kifaa chako. openVideo haihitaji akaunti na hakuna ruhusa ya mtandao. Hakuna matangazo, SDK za uchanganuzi, au upakiaji wa wingu.\n\nFUNGUA CHANZO\nNambari ya chanzo ni ya umma chini ya leseni ya Apache 2.0. Ripoti za hitilafu, mawazo, na michango ya jumuiya inakaribishwa.\n\nGonga mada yako. Sura harakati. Hamisha klipu yako.",
+  "releaseNotes": "Toleo la jaribio la kwanza na ufuatiliaji wa mada ya ndani, ukuzaji laini na mikunjo ya kasi, miradi iliyohifadhiwa, usafirishaji wa video na usafirishaji wa fremu.",
+  "translationStatus": "machine-draft-needs-native-review"
+}

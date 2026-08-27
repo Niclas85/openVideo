@@ -1,0 +1,8 @@
+{
+  "locale": "is-IS",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Fylgstu með myndefni, aðdráttur mjúklega og breyttu myndböndum einslega.",
+  "fullDescription": "Myndefnið þitt hreyfist. openVideo heldur því í ramma.\n\nopenVideo er einkarekinn, opinn myndbandaritill fyrir Android. Bankaðu á manneskju, farartæki, dýr eða annað efni. Forritið reiknar út fylgi- og aðdráttarferla beint á tækinu þínu og hjálpar til við að halda myndefninu í fókus í gegnum myndbandið.\n\nSJÁLFvirkt EFNI FYLGJAST\nVeldu viðfangsefni þitt með einum smelli. openVideo greinir hreyfingu sína á staðnum og býr til fylgipunkta fyrir sléttari ramma.\n\nLJÓTAR ADRÆMI OG HRAÐABÚGLAR\nBúðu til fljótandi umskipti í stað skyndilegra stökka. Stjórnaðu aðdrætti og spilunarhraða eftir tímalínunni án flókins lykilrammaviðmóts.\n\nVERKFYRIR FYRIR HÖFUNARHÖFNUM\n• Klipptu og klipptu myndbönd\n• Veldu snið fyrir spólur, stuttmyndir og venjuleg myndbönd\n• Notaðu síur og stilltu styrkleika þeirra\n• Fínstilla spilunarhraða\n• Flytja út einstaka myndramma\n• Vistaðu myndbönd með þínu eigin skráarnafni\n• Vistaðu verkefni og opnaðu þau aftur síðar\n\nSTÆÐSMENN OG EINKA\nMyndskeiðin þín verða áfram í tækinu þínu. openVideo krefst engan reiknings og ekkert internetleyfi. Það eru engar auglýsingar, greiningar-SDKs eða skýjaupphleðslur.\n\nOPIN HEIM\nKóðinn er opinber undir Apache 2.0 leyfinu. Villuskýrslur, hugmyndir og framlög samfélagsins eru vel þegin.\n\nPikkaðu á viðfangsefnið þitt. Mótaðu hreyfinguna. Flyttu út bútinn þinn.",
+  "releaseNotes": "Fyrsta prufuútgáfan með staðbundnu efni í kjölfarið, sléttar aðdráttar- og hraðaferlar, vistuð verkefni, útflutningur myndbanda og útflutningur ramma.",
+  "translationStatus": "machine-draft-needs-native-review"
+}

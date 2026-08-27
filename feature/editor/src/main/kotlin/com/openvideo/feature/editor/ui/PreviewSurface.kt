@@ -60,7 +60,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.openvideo.core.model.AspectRatio
-import com.openvideo.core.model.FilterPreset
 import com.openvideo.core.model.NormalizedPoint
 import com.openvideo.feature.editor.DetectedBox
 import com.openvideo.feature.editor.R
@@ -74,7 +73,7 @@ fun PreviewSurface(
     selectedBoxIndex: Int?,
     selectedPoint: NormalizedPoint?,
     aspectCrop: AspectRatio,
-    activeFilter: FilterPreset,
+    filterActive: Boolean,
     onTapAt: (NormalizedPoint) -> Unit,
     onDetectionTap: (Int) -> Unit,
     onImportClick: () -> Unit,
@@ -194,7 +193,7 @@ fun PreviewSurface(
                     if (aspectCrop != AspectRatio.ORIGINAL) {
                         FormatFrameOverlay()
                     }
-                    if (activeFilter != FilterPreset.NONE) {
+                    if (filterActive) {
                         FilterActiveMarker()
                     }
                 }

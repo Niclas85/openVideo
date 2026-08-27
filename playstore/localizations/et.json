@@ -1,0 +1,8 @@
+{
+  "locale": "et",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Jälgige objekte, suumige sujuvalt ja redigeerige videoid privaatselt.",
+  "fullDescription": "Teie subjekt liigub. openVideo hoiab seda kaadris.\n\nopenVideo on privaatne avatud lähtekoodiga videoredaktor Androidile. Puudutage inimest, sõidukit, looma või muud objekti. Rakendus arvutab jälgimis- ja suumikõverad otse teie seadmes ning aitab hoida objekti fookuses kogu klipi vältel.\n\nAUTOMAATNE TEEMA JÄLGI\nValige oma teema ühe puudutusega. openVideo analüüsib selle liikumist lokaalselt ja loob sujuvamaks kadreerimiseks jälgimispunkte.\n\nSUJUV SUUM JA KIIRUSKÕVERAD\nLooge järskude hüpete asemel vedelaid üleminekuid. Juhtige suumi ja taasesituse kiirust ajajoonel ilma keerulise võtmekaadri liideseta.\n\nTÖÖRIISTAD MOBIILSETELE LOOJELE\n• Kärbi ja kärpi videoid\n• Valige rullikute, lühikeste ja standardvideote vormingud\n• Rakendage filtreid ja reguleerige nende intensiivsust\n• Taasesituse kiiruse peenhäälestus\n• Ekspordi üksikuid videokaadreid\n• Salvestage videod oma failinimega\n• Salvestage projektid ja avage need hiljem uuesti\n\nKOHALIK JA PRIVAATNE\nTeie videod jäävad teie seadmesse. openVideo ei nõua kontot ega Interneti-luba. Reklaame, analüüsi-SDK-sid ega pilve üleslaadimist pole.\n\nAVATUD ALLIKAS\nLähtekood on Apache 2.0 litsentsi alusel avalik. Veaaruanded, ideed ja kogukonna kaastööd on teretulnud.\n\nPuudutage oma teemat. Kujunda liikumist. Eksportige oma klipp.",
+  "releaseNotes": "Esimene testväljaanne kohaliku subjekti järgimise, sujuvate suumi- ja kiiruskõverate, salvestatud projektide, video eksportimise ja kaadri ekspordiga.",
+  "translationStatus": "machine-draft-needs-native-review"
+}

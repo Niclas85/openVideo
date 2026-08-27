@@ -26,6 +26,7 @@ import com.openvideo.core.model.AspectCrop
 import com.openvideo.core.model.AspectRatio
 import com.openvideo.core.model.AudioMute
 import com.openvideo.core.model.Clip
+import com.openvideo.core.model.ColorAdjustments
 import com.openvideo.core.model.ColorFilter
 import com.openvideo.core.model.Easing
 import com.openvideo.core.model.Effect
@@ -92,6 +93,7 @@ data class EditorUiState(
     val zoomStartMicros: Long = 0L,
     val activeFilter: FilterPreset = FilterPreset.NONE,
     val filterIntensity: Float = 1f,
+    val colorAdjustments: ColorAdjustments = ColorAdjustments(),
     val playbackSpeed: Float = 1f,
     val speedKeyframes: List<ValueKeyframe> = emptyList(),
     val aspectCrop: AspectRatio = AspectRatio.ORIGINAL,
@@ -136,6 +138,7 @@ private data class EditSnapshot(
     val zoomStartMicros: Long,
     val activeFilter: FilterPreset,
     val filterIntensity: Float,
+    val colorAdjustments: ColorAdjustments,
     val playbackSpeed: Float,
     val speedKeyframes: List<ValueKeyframe>,
     val aspectCrop: AspectRatio,
@@ -393,6 +396,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         aspectCrop = AspectRatio.RATIO_9_16,
                         activeFilter = FilterPreset.VIVID,
                         filterIntensity = 0.75f,
+                        colorAdjustments = ColorAdjustments(),
                     )
                 }
             }
@@ -402,6 +406,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         aspectCrop = AspectRatio.RATIO_16_9,
                         activeFilter = FilterPreset.NONE,
                         filterIntensity = 1f,
+                        colorAdjustments = ColorAdjustments(),
                     )
                 }
             }
@@ -411,6 +416,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         aspectCrop = AspectRatio.RATIO_21_9,
                         activeFilter = FilterPreset.VINTAGE,
                         filterIntensity = 0.7f,
+                        colorAdjustments = ColorAdjustments(),
                         playbackSpeed = 0.9f,
                     )
                 }
@@ -422,6 +428,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         stabilizationEnabled = true,
                         activeFilter = FilterPreset.VIVID,
                         filterIntensity = 0.55f,
+                        colorAdjustments = ColorAdjustments(),
                     )
                 }
                 if (_state.value.stabilizationKeyframes.isEmpty()) {
@@ -511,6 +518,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 zoomStartMicros = 0L,
                 activeFilter = FilterPreset.NONE,
                 filterIntensity = 1f,
+                colorAdjustments = ColorAdjustments(),
                 playbackSpeed = 1f,
                 speedKeyframes = emptyList(),
                 aspectCrop = AspectRatio.ORIGINAL,
@@ -605,6 +613,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             zoomStartMicros = zoom?.factorKeyframes?.firstOrNull()?.timeMicros ?: 0L,
             activeFilter = filter?.preset ?: FilterPreset.NONE,
             filterIntensity = filter?.intensity ?: 1f,
+            colorAdjustments = filter?.adjustments?.clamped() ?: ColorAdjustments(),
             playbackSpeed = clip.speed.coerceIn(0.25f, 4f),
             speedKeyframes = speed?.factorKeyframes
                 ?.sortedBy { it.timeMicros }
@@ -784,6 +793,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 zoomStartMicros = snapshot.zoomStartMicros,
                 activeFilter = snapshot.activeFilter,
                 filterIntensity = snapshot.filterIntensity,
+                colorAdjustments = snapshot.colorAdjustments,
                 playbackSpeed = snapshot.playbackSpeed,
                 speedKeyframes = snapshot.speedKeyframes,
                 aspectCrop = snapshot.aspectCrop,
@@ -943,6 +953,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         applyEffectsToPreview()
     }
 
+    fun setColorAdjustments(value: ColorAdjustments) {
+        rememberContinuousUndo()
+        _state.update { it.copy(colorAdjustments = value.clamped()) }
+        applyEffectsToPreview()
+    }
+
     fun setSpeed(value: Float) {
         rememberContinuousUndo()
         speedPreviewJob?.cancel()
@@ -1017,6 +1033,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 activeFilter = FilterPreset.NONE,
                 filterIntensity = 1f,
+                colorAdjustments = ColorAdjustments(),
                 autoOptimizeEnabled = false,
                 processingProgressPercent = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingProgressPercent,
                 processingLabel = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingLabel,
@@ -1041,6 +1058,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     autoOptimizeEnabled = false,
                     activeFilter = FilterPreset.NONE,
                     filterIntensity = 1f,
+                    colorAdjustments = ColorAdjustments(),
                     processingProgressPercent = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingProgressPercent,
                     processingLabel = if (it.processingLabel == PROCESS_OPTIMIZE) null else it.processingLabel,
                 )
@@ -1107,6 +1125,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         autoOptimizeEnabled = true,
                         activeFilter = result.preset,
                         filterIntensity = result.intensity,
+                        colorAdjustments = ColorAdjustments(),
                         processingProgressPercent = null,
                         processingLabel = null,
                     )
@@ -1678,8 +1697,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (s.speedKeyframes.isNotEmpty()) {
                 add(makeSpeedRamp(s.speedKeyframes))
             }
-            if (s.activeFilter != FilterPreset.NONE) {
-                add(makeFilter(s.activeFilter, s.filterIntensity))
+            if (s.activeFilter != FilterPreset.NONE || !s.colorAdjustments.isNeutral) {
+                add(makeFilter(s.activeFilter, s.filterIntensity, s.colorAdjustments))
             }
             if (s.textOverlay != null) {
                 add(makeText(s.textOverlay))
@@ -1876,11 +1895,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private fun makeFilter(preset: FilterPreset, intensity: Float): Effect = ColorFilter(
+    private fun makeFilter(
+        preset: FilterPreset,
+        intensity: Float,
+        adjustments: ColorAdjustments,
+    ): Effect = ColorFilter(
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         preset = preset,
         intensity = intensity,
+        adjustments = adjustments.clamped(),
     )
 
     private fun makeText(text: TextOverlayState): Effect = TextEffect(
@@ -2299,6 +2323,7 @@ private fun EditorUiState.toSnapshot(): EditSnapshot =
         zoomStartMicros = zoomStartMicros,
         activeFilter = activeFilter,
         filterIntensity = filterIntensity,
+        colorAdjustments = colorAdjustments,
         playbackSpeed = playbackSpeed,
         speedKeyframes = speedKeyframes,
         aspectCrop = aspectCrop,

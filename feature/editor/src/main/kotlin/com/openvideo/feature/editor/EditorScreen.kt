@@ -183,7 +183,9 @@ fun EditorScreen(
                         selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
                         selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
                         aspectCrop = state.aspectCrop,
-                        activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
+                        filterActive = !state.previewOriginal &&
+                            (state.activeFilter != FilterPreset.NONE ||
+                                !state.colorAdjustments.isNeutral),
                         onTapAt = viewModel::onPreviewTap,
                         onDetectionTap = viewModel::onDetectionTap,
                         onImportClick = onImportClick,
@@ -227,6 +229,7 @@ fun EditorScreen(
                         zoomKeyframeCount = state.zoomKeyframes.size,
                         activeFilter = state.activeFilter,
                         filterIntensity = state.filterIntensity,
+                        colorAdjustments = state.colorAdjustments,
                         playbackSpeed = state.playbackSpeed,
                         speedKeyframeCount = state.speedKeyframes.size,
                         aspectCrop = state.aspectCrop,
@@ -253,6 +256,7 @@ fun EditorScreen(
                         onAddZoomKeyframe = viewModel::addZoomKeyframe,
                         onSmoothZoomKeyframes = viewModel::smoothZoomKeyframes,
                         onIntensityChange = viewModel::setFilterIntensity,
+                        onColorAdjustmentsChange = viewModel::setColorAdjustments,
                         onSpeedChange = viewModel::setSpeed,
                         onAddSpeedKeyframe = viewModel::addSpeedKeyframe,
                         onSmoothSpeedKeyframes = viewModel::smoothSpeedKeyframes,
@@ -291,7 +295,9 @@ fun EditorScreen(
                     selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
                     selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
                     aspectCrop = state.aspectCrop,
-                    activeFilter = if (state.previewOriginal) FilterPreset.NONE else state.activeFilter,
+                    filterActive = !state.previewOriginal &&
+                        (state.activeFilter != FilterPreset.NONE ||
+                            !state.colorAdjustments.isNeutral),
                     onTapAt = viewModel::onPreviewTap,
                     onDetectionTap = viewModel::onDetectionTap,
                     onImportClick = onImportClick,
@@ -337,6 +343,7 @@ fun EditorScreen(
                         zoomKeyframeCount = state.zoomKeyframes.size,
                         activeFilter = state.activeFilter,
                         filterIntensity = state.filterIntensity,
+                        colorAdjustments = state.colorAdjustments,
                         playbackSpeed = state.playbackSpeed,
                         speedKeyframeCount = state.speedKeyframes.size,
                         aspectCrop = state.aspectCrop,
@@ -363,6 +370,7 @@ fun EditorScreen(
                         onAddZoomKeyframe = viewModel::addZoomKeyframe,
                         onSmoothZoomKeyframes = viewModel::smoothZoomKeyframes,
                         onIntensityChange = viewModel::setFilterIntensity,
+                        onColorAdjustmentsChange = viewModel::setColorAdjustments,
                         onSpeedChange = viewModel::setSpeed,
                         onAddSpeedKeyframe = viewModel::addSpeedKeyframe,
                         onSmoothSpeedKeyframes = viewModel::smoothSpeedKeyframes,

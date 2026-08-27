@@ -38,7 +38,35 @@ data class ColorFilter(
     override val endMicros: Long,
     val preset: FilterPreset,
     val intensity: Float = 1f,
+    val adjustments: ColorAdjustments = ColorAdjustments(),
 ) : Effect
+
+@Serializable
+data class ColorAdjustments(
+    val exposure: Float = 0f,
+    val contrast: Float = 0f,
+    val saturation: Float = 0f,
+    val temperature: Float = 0f,
+    val tint: Float = 0f,
+    val fade: Float = 0f,
+) {
+    val isNeutral: Boolean
+        get() = exposure == 0f &&
+            contrast == 0f &&
+            saturation == 0f &&
+            temperature == 0f &&
+            tint == 0f &&
+            fade == 0f
+
+    fun clamped(): ColorAdjustments = copy(
+        exposure = exposure.coerceIn(-1f, 1f),
+        contrast = contrast.coerceIn(-1f, 1f),
+        saturation = saturation.coerceIn(-1f, 1f),
+        temperature = temperature.coerceIn(-1f, 1f),
+        tint = tint.coerceIn(-1f, 1f),
+        fade = fade.coerceIn(0f, 1f),
+    )
+}
 
 @Serializable
 data class SpeedRamp(
@@ -86,7 +114,24 @@ data class AspectCrop(
 ) : Effect
 
 @Serializable
-enum class FilterPreset { NONE, WARM, COOL, VINTAGE, MONO, VIVID, FADE, CINEMA, GOLD, TEAL, ROSE }
+enum class FilterPreset {
+    NONE,
+    NATURAL,
+    WARM,
+    COOL,
+    VIVID,
+    PORTRAIT,
+    LANDSCAPE,
+    NIGHT,
+    MONO,
+    VINTAGE,
+    RETRO,
+    FADE,
+    CINEMA,
+    GOLD,
+    TEAL,
+    ROSE,
+}
 
 @Serializable
 enum class Easing { LINEAR, EASE_IN, EASE_OUT, EASE_IN_OUT }

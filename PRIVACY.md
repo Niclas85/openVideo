@@ -1,4 +1,24 @@
-# Privacy
+# Privacy Policy / Datenschutzerklärung
+
+Last updated / Zuletzt aktualisiert: 20 August 2026
+
+## Deutsch
+
+openVideo ist ein lokal arbeitender Open-Source-Videoeditor für Android.
+
+- Die App fordert keine Android-`INTERNET`-Berechtigung an.
+- Sie enthält keine Analyse-, Werbe-, Crash-Reporting- oder Cloud-Upload-SDKs.
+- Ausgewählte Videos, Bilder und Audiodateien werden ausschließlich auf dem Gerät verarbeitet.
+- Die Objekterkennung läuft lokal mit MediaPipe Tasks Vision.
+- Exportierte Videos und Einzelbilder werden lokal gespeichert und nur geteilt, wenn der Nutzer die Teilen-Funktion ausdrücklich auswählt.
+- Es ist kein Nutzerkonto erforderlich.
+- openVideo erhebt, überträgt, verkauft oder teilt keine personenbezogenen Daten.
+
+Die App greift nur auf Medien zu, die der Nutzer über die Android-Systemauswahl für den aktuellen Bearbeitungsablauf auswählt. Werden in einer zukünftigen Version Netzwerkfunktionen, Telemetrie oder Cloud-Verarbeitung ergänzt, wird diese Erklärung vor der Veröffentlichung aktualisiert.
+
+Fragen zum Datenschutz können an `info@haenggi.vip` gesendet oder als öffentliches GitHub-Issue im Repository gestellt werden. Für vertrauliche Sicherheitsmeldungen gilt der in [`SECURITY.md`](SECURITY.md) beschriebene Meldeweg.
+
+## English
 
 openVideo is designed as a local Android video editor.
 
@@ -24,4 +44,4 @@ If future versions add optional network features, telemetry or cloud processing,
 
 ## Contact
 
-Please open a GitHub issue for privacy questions that are not security-sensitive. For security-sensitive reports, use the process in [SECURITY.md](SECURITY.md).
+Email `info@haenggi.vip` or open a GitHub issue for privacy questions that are not security-sensitive. For security-sensitive reports, use the process in [SECURITY.md](SECURITY.md).

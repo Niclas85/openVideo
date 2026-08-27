@@ -1,0 +1,8 @@
+{
+  "locale": "ms",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Jejaki subjek, zum dengan lancar dan edit video secara peribadi.",
+  "fullDescription": "Subjek anda bergerak. openVideo menyimpannya dalam bingkai.\n\nopenVideo ialah editor video sumber terbuka peribadi untuk Android. Ketik orang, kenderaan, haiwan atau subjek lain. Apl mengira lengkung ikut dan zum terus pada peranti anda dan membantu mengekalkan subjek dalam fokus sepanjang klip.\n\nSUBJEK AUTOMATIK IKUTI\nPilih subjek anda dengan satu ketikan. openVideo menganalisis pergerakannya secara setempat dan mencipta titik ikutan untuk pembingkaian yang lebih lancar.\n\nZOOM LICIN DAN KELUKUAN LAJU\nBuat peralihan bendalir dan bukannya lompatan mendadak. Kawal zum dan kelajuan main balik sepanjang garis masa tanpa antara muka bingkai utama yang rumit.\n\nALAT UNTUK PENCIPTA MUDAH ALIH\n• Pangkas dan pangkas video\n• Pilih format untuk Reels, Shorts dan video standard\n• Gunakan penapis dan laraskan keamatannya\n• Perhalusi kelajuan main balik\n• Eksport bingkai video individu\n• Simpan video dengan nama fail anda sendiri\n• Simpan projek dan buka semula kemudian\n\nTEMPATAN DAN SWASTA\nVideo anda kekal pada peranti anda. openVideo tidak memerlukan akaun dan tiada kebenaran Internet. Tiada iklan, SDK analitis atau muat naik awan.\n\nSUMBER TERBUKA\nKod sumber adalah awam di bawah lesen Apache 2.0. Laporan pepijat, idea dan sumbangan komuniti dialu-alukan.\n\nKetik subjek anda. Bentuk pergerakan. Eksport klip anda.",
+  "releaseNotes": "Keluaran ujian pertama dengan ikut subjek tempatan, zum lancar dan lengkung kelajuan, projek disimpan, eksport video dan eksport bingkai.",
+  "translationStatus": "machine-draft-needs-native-review"
+}

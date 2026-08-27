@@ -1,0 +1,8 @@
+{
+  "locale": "id",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Lacak subjek, perbesar dengan lancar, dan edit video secara pribadi.",
+  "fullDescription": "Subjek Anda bergerak. openVideo menyimpannya dalam bingkai.\n\nopenVideo adalah editor video sumber terbuka pribadi untuk Android. Ketuk orang, kendaraan, hewan, atau subjek lainnya. Aplikasi ini menghitung kurva ikuti dan zoom langsung di perangkat Anda dan membantu menjaga subjek tetap fokus sepanjang klip.\n\nSUBJEK OTOMATIS IKUTI\nPilih subjek Anda dengan satu ketukan. openVideo menganalisis pergerakannya secara lokal dan membuat titik tindak lanjut untuk pembingkaian yang lebih halus.\n\nZOOM HALUS DAN KURVA KECEPATAN\nCiptakan transisi yang lancar, bukan lompatan tiba-tiba. Kontrol zoom dan kecepatan pemutaran sepanjang timeline tanpa antarmuka keyframe yang rumit.\n\nALAT UNTUK KREATOR SELULER\n• Pangkas dan pangkas video\n• Pilih format untuk Reel, Shorts, dan video standar\n• Terapkan filter dan sesuaikan intensitasnya\n• Menyempurnakan kecepatan pemutaran\n• Ekspor frame video individual\n• Simpan video dengan nama file Anda sendiri\n• Simpan proyek dan buka kembali nanti\n\nLOKAL DAN SWASTA\nVideo Anda tetap ada di perangkat Anda. openVideo tidak memerlukan akun dan izin Internet. Tidak ada iklan, SDK analitik, atau unggahan cloud.\n\nSUMBER TERBUKA\nKode sumber bersifat publik di bawah lisensi Apache 2.0. Laporan bug, ide, dan kontribusi komunitas dipersilakan.\n\nKetuk subjek Anda. Bentuk gerakannya. Ekspor klip Anda.",
+  "releaseNotes": "Rilis pengujian pertama dengan tindak lanjut subjek lokal, zoom halus dan kurva kecepatan, proyek tersimpan, ekspor video, dan ekspor bingkai.",
+  "translationStatus": "machine-draft-needs-native-review"
+}

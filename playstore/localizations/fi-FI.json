@@ -1,0 +1,8 @@
+{
+  "locale": "fi-FI",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Seuraa kohteita, zoomaa sujuvasti ja muokkaa videoita yksityisesti.",
+  "fullDescription": "Kohteesi liikkuu. openVideo pitää sen kehyksessä.\n\nopenVideo on yksityinen, avoimen lähdekoodin videoeditori Androidille. Napauta henkilöä, ajoneuvoa, eläintä tai muuta kohdetta. Sovellus laskee seuranta- ja zoomauskäyrät suoraan laitteellesi ja auttaa pitämään kohteen tarkennuksena koko leikkeen ajan.\n\nAUTOMAATTINEN AIHE SEURAA\nValitse aihe yhdellä napautuksella. openVideo analysoi sen liikettä paikallisesti ja luo seurantapisteitä tasaisemman kehystyksen aikaansaamiseksi.\n\nSILMAINEN ZOOM JA NOPEUSKÄYRÄT\nLuo sulavia siirtymiä äkillisten hyppyjen sijaan. Ohjaa zoomausta ja toistonopeutta aikajanalla ilman monimutkaista avainkehyskäyttöliittymää.\n\nTYÖKALUT MOBIILILUOTTAJILLE\n• Leikkaa ja rajaa videoita\n• Valitse kelojen, shortsien ja tavallisten videoiden formaatit\n• Käytä suodattimia ja säädä niiden voimakkuutta\n• Hienosäädä toistonopeutta\n• Vie yksittäisiä videoruutuja\n• Tallenna videoita omalla tiedostonimelläsi\n• Tallenna projektit ja avaa ne myöhemmin uudelleen\n\nPAIKALLINEN JA yksityinen\nVideosi pysyvät laitteessasi. openVideo ei vaadi tiliä eikä Internet-lupaa. Ei mainoksia, analytics SDK:ita tai pilvilatauksia.\n\nAVOIN LÄHDE\nLähdekoodi on julkinen Apache 2.0 -lisenssin alaisena. Virheraportit, ideat ja yhteisön panokset ovat tervetulleita.\n\nNapauta aihettasi. Muotoile liikettä. Vie klipsisi.",
+  "releaseNotes": "Ensimmäinen testijulkaisu paikallisen kohteen seuraamisella, tasaiset zoomaus- ja nopeuskäyrät, tallennetut projektit, videon vienti ja kehysten vienti.",
+  "translationStatus": "machine-draft-needs-native-review"
+}

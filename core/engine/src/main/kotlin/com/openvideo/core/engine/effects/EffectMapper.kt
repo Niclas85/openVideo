@@ -19,8 +19,10 @@ import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.RgbAdjustment
-import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
@@ -42,19 +44,20 @@ import com.openvideo.core.model.Zoom
 import com.openvideo.core.engine.ExportDimensions
 import androidx.media3.transformer.Effects as TransformerEffects
 import androidx.media3.common.Effect as Media3Effect
+import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 object EffectMapper {
 
-    fun map(effects: List<Effect>): List<Media3Effect> = effects.mapNotNull { e ->
+    fun map(effects: List<Effect>): List<Media3Effect> = effects.flatMap { e ->
         when (e) {
-            is AspectCrop -> mapAspectCrop(e)
-            is Zoom -> mapZoom(e)
+            is AspectCrop -> listOfNotNull(mapAspectCrop(e))
+            is Zoom -> listOf(mapZoom(e))
             is ColorFilter -> mapColorFilter(e)
-            is TextEffect -> mapText(e)
-            is StickerEffect -> mapSticker(e)
-            is SpeedRamp -> null
-            else -> null
+            is TextEffect -> listOf(mapText(e))
+            is StickerEffect -> listOf(mapSticker(e))
+            is SpeedRamp -> emptyList()
+            else -> emptyList()
         }
     }
 
@@ -83,7 +86,7 @@ object EffectMapper {
                     } ?: mapAspectCrop(effect)
                     presentation?.let(videoEffects::add)
                 }
-                else -> map(listOf(effect)).firstOrNull()?.let(videoEffects::add)
+                else -> videoEffects += map(listOf(effect))
             }
         }
         return MappedEffects(audioProcessors, videoEffects)
@@ -98,58 +101,84 @@ object EffectMapper {
         return AnimatedZoomTransformation(z)
     }
 
-    private fun mapColorFilter(f: ColorFilter): Media3Effect {
+    private fun mapColorFilter(f: ColorFilter): List<Media3Effect> {
         val k = f.intensity.coerceIn(0f, 2f)
-        return when (f.preset) {
-            FilterPreset.WARM -> RgbAdjustment.Builder()
-                .setRedScale(1f + 0.50f * k)
-                .setGreenScale(1f + 0.10f * k)
-                .setBlueScale(1f - 0.30f * k)
-                .build()
-            FilterPreset.COOL -> RgbAdjustment.Builder()
-                .setRedScale(1f - 0.30f * k)
-                .setGreenScale(1f + 0.10f * k)
-                .setBlueScale(1f + 0.50f * k)
-                .build()
-            FilterPreset.VIVID -> RgbAdjustment.Builder()
-                .setRedScale(1f + 0.30f * k)
-                .setGreenScale(1f + 0.25f * k)
-                .setBlueScale(1f + 0.30f * k)
-                .build()
-            FilterPreset.MONO -> RgbFilter.createGrayscaleFilter()
-            FilterPreset.FADE -> RgbAdjustment.Builder()
-                .setRedScale(1f - 0.30f * k)
-                .setGreenScale(1f - 0.30f * k)
-                .setBlueScale(1f - 0.30f * k)
-                .build()
-            FilterPreset.VINTAGE -> RgbAdjustment.Builder()
-                .setRedScale(1f + 0.35f * k)
-                .setGreenScale(1f + 0.05f * k)
-                .setBlueScale(1f - 0.35f * k)
-                .build()
-            FilterPreset.CINEMA -> RgbAdjustment.Builder()
-                .setRedScale(1f + 0.10f * k)
-                .setGreenScale(1f - 0.04f * k)
-                .setBlueScale(1f + 0.22f * k)
-                .build()
-            FilterPreset.GOLD -> RgbAdjustment.Builder()
-                .setRedScale(1f + 0.42f * k)
-                .setGreenScale(1f + 0.20f * k)
-                .setBlueScale(1f - 0.26f * k)
-                .build()
-            FilterPreset.TEAL -> RgbAdjustment.Builder()
-                .setRedScale(1f - 0.22f * k)
-                .setGreenScale(1f + 0.22f * k)
-                .setBlueScale(1f + 0.34f * k)
-                .build()
-            FilterPreset.ROSE -> RgbAdjustment.Builder()
-                .setRedScale(1f + 0.34f * k)
-                .setGreenScale(1f - 0.08f * k)
-                .setBlueScale(1f + 0.16f * k)
-                .build()
-            FilterPreset.NONE -> RgbAdjustment.Builder().build()
+        val preset = presetProfile(f.preset).scaled(k)
+        val manual = f.adjustments.clamped()
+        val fade = (preset.fade + manual.fade).coerceIn(0f, 1f)
+        val exposure = (preset.exposure + manual.exposure + fade * 0.07f).coerceIn(-1f, 1f)
+        val contrast = (preset.contrast + manual.contrast - fade * 0.42f).coerceIn(-1f, 1f)
+        val saturation = (preset.saturation + manual.saturation - fade * 0.24f).coerceIn(-1f, 1f)
+        val temperature = (preset.temperature + manual.temperature).coerceIn(-1f, 1f)
+        val tint = (preset.tint + manual.tint).coerceIn(-1f, 1f)
+
+        return buildList {
+            if (abs(exposure) > EFFECT_EPSILON) {
+                add(Brightness(exposure * 0.35f))
+            }
+            if (abs(contrast) > EFFECT_EPSILON) {
+                add(Contrast(contrast))
+            }
+            if (abs(temperature) > EFFECT_EPSILON || abs(tint) > EFFECT_EPSILON) {
+                val redScale = 1f + temperature * 0.18f + tint * 0.07f
+                val greenScale = 1f - tint * 0.14f
+                val blueScale = 1f - temperature * 0.18f + tint * 0.07f
+                add(
+                    RgbAdjustment.Builder()
+                        .setRedScale(redScale.coerceAtLeast(0f))
+                        .setGreenScale(greenScale.coerceAtLeast(0f))
+                        .setBlueScale(blueScale.coerceAtLeast(0f))
+                        .build(),
+                )
+            }
+            if (abs(saturation) > EFFECT_EPSILON) {
+                add(
+                    HslAdjustment.Builder()
+                        .adjustSaturation(saturation * 100f)
+                        .build(),
+                )
+            }
         }
     }
+
+    private fun presetProfile(preset: FilterPreset): FilterProfile = when (preset) {
+        FilterPreset.NONE -> FilterProfile()
+        FilterPreset.NATURAL -> FilterProfile(contrast = 0.06f, saturation = 0.08f)
+        FilterPreset.WARM -> FilterProfile(contrast = 0.05f, saturation = 0.08f, temperature = 0.35f)
+        FilterPreset.COOL -> FilterProfile(contrast = 0.05f, saturation = 0.04f, temperature = -0.32f)
+        FilterPreset.VIVID -> FilterProfile(exposure = 0.02f, contrast = 0.18f, saturation = 0.35f)
+        FilterPreset.PORTRAIT -> FilterProfile(exposure = 0.04f, contrast = 0.02f, saturation = 0.05f, temperature = 0.16f, tint = 0.12f, fade = 0.06f)
+        FilterPreset.LANDSCAPE -> FilterProfile(contrast = 0.16f, saturation = 0.28f, temperature = -0.05f)
+        FilterPreset.NIGHT -> FilterProfile(exposure = 0.12f, contrast = 0.18f, saturation = 0.08f, temperature = -0.12f)
+        FilterPreset.MONO -> FilterProfile(contrast = 0.18f, saturation = -1f)
+        FilterPreset.VINTAGE -> FilterProfile(contrast = -0.04f, saturation = -0.22f, temperature = 0.32f, fade = 0.35f)
+        FilterPreset.RETRO -> FilterProfile(contrast = 0.08f, saturation = -0.18f, temperature = 0.25f, tint = 0.08f, fade = 0.45f)
+        FilterPreset.FADE -> FilterProfile(exposure = 0.08f, contrast = -0.10f, saturation = -0.25f, fade = 0.65f)
+        FilterPreset.CINEMA -> FilterProfile(contrast = 0.24f, saturation = -0.08f, temperature = -0.08f, tint = 0.06f, fade = 0.08f)
+        FilterPreset.GOLD -> FilterProfile(contrast = 0.12f, saturation = 0.16f, temperature = 0.48f, tint = 0.04f)
+        FilterPreset.TEAL -> FilterProfile(contrast = 0.16f, saturation = 0.18f, temperature = -0.40f, tint = -0.10f)
+        FilterPreset.ROSE -> FilterProfile(contrast = 0.08f, saturation = 0.12f, temperature = 0.12f, tint = 0.38f)
+    }
+
+    private data class FilterProfile(
+        val exposure: Float = 0f,
+        val contrast: Float = 0f,
+        val saturation: Float = 0f,
+        val temperature: Float = 0f,
+        val tint: Float = 0f,
+        val fade: Float = 0f,
+    ) {
+        fun scaled(factor: Float): FilterProfile = copy(
+            exposure = exposure * factor,
+            contrast = contrast * factor,
+            saturation = saturation * factor,
+            temperature = temperature * factor,
+            tint = tint * factor,
+            fade = fade * factor,
+        )
+    }
+
+    private const val EFFECT_EPSILON = 0.0001f
 
     private fun mapText(t: TextEffect): Media3Effect {
         val spannable = SpannableString(t.text).apply {

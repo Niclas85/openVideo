@@ -1,0 +1,8 @@
+{
+  "locale": "af",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Volg onderwerpe, zoom glad en wysig video's privaat.",
+  "fullDescription": "Jou onderwerp beweeg. openVideo hou dit in raam.\n\nopenVideo is 'n privaat, oopbron-videoredigeerder vir Android. Tik op 'n persoon, voertuig, dier of ander onderwerp. Die toepassing bereken volg- en zoemkurwes direk op jou toestel en help om die onderwerp regdeur die snit in fokus te hou.\n\nOUTOMATIESE ONDERWERP VOLG\nKies jou onderwerp met een tik. openVideo ontleed sy beweging plaaslik en skep volgpunte vir gladder raamwerk.\n\nGLADDE ZOOM EN SPOEDKURWES\nSkep vloeibare oorgange in plaas van skielike spronge. Beheer zoem- en terugspeelspoed langs die tydlyn sonder 'n ingewikkelde sleutelraam-koppelvlak.\n\nGEREEDSKAP VIR MOBIELE SKEPPERS\n• Knip en sny video's\n• Kies formate vir rolle, kortbroeke en standaardvideo's\n• Pas filters toe en pas hul intensiteit aan\n• Verfyn afspeelspoed\n• Voer individuele videorame uit\n• Stoor video's met jou eie lêernaam\n• Stoor projekte en heropen dit later\n\nPLAASLIK EN PRIVAAT\nJou video's bly op jou toestel. openVideo vereis geen rekening en geen internettoestemming nie. Daar is geen advertensies, ontledings-SDK's of wolkoplaaie nie.\n\nOOP BRON\nDie bronkode is publiek onder die Apache 2.0-lisensie. Foutverslae, idees en gemeenskapsbydraes is welkom.\n\nTik jou onderwerp. Vorm die beweging. Voer jou snit uit.",
+  "releaseNotes": "Eerste toetsvrystelling met plaaslike onderwerp volg, gladde zoom- en spoedkurwes, gestoorde projekte, video-uitvoer en raamuitvoer.",
+  "translationStatus": "machine-draft-needs-native-review"
+}

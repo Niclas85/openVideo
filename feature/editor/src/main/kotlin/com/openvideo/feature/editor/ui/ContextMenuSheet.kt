@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openvideo.core.model.AspectRatio
+import com.openvideo.core.model.ColorAdjustments
 import com.openvideo.core.model.FilterPreset
 import com.openvideo.core.model.OverlayPosition
 import com.openvideo.core.model.TextFont
@@ -58,6 +59,7 @@ fun ContextMenuSheet(
     zoomKeyframeCount: Int,
     activeFilter: FilterPreset,
     filterIntensity: Float,
+    colorAdjustments: ColorAdjustments,
     playbackSpeed: Float,
     speedKeyframeCount: Int,
     aspectCrop: AspectRatio,
@@ -84,6 +86,7 @@ fun ContextMenuSheet(
     onAddZoomKeyframe: () -> Unit,
     onSmoothZoomKeyframes: () -> Unit,
     onIntensityChange: (Float) -> Unit,
+    onColorAdjustmentsChange: (ColorAdjustments) -> Unit,
     onSpeedChange: (Float) -> Unit,
     onAddSpeedKeyframe: () -> Unit,
     onSmoothSpeedKeyframes: () -> Unit,
@@ -118,11 +121,16 @@ fun ContextMenuSheet(
 
     val filters = listOf(
         FilterPreset.NONE to "Kein",
+        FilterPreset.NATURAL to "Natürlich",
         FilterPreset.WARM to "Warm",
-        FilterPreset.COOL to "Kuehl",
+        FilterPreset.COOL to "Kühl",
         FilterPreset.VIVID to "Vivid",
+        FilterPreset.PORTRAIT to "Porträt",
+        FilterPreset.LANDSCAPE to "Landschaft",
+        FilterPreset.NIGHT to "Nacht",
         FilterPreset.MONO to "Mono",
         FilterPreset.VINTAGE to "Vintage",
+        FilterPreset.RETRO to "Retro",
         FilterPreset.FADE to "Fade",
         FilterPreset.CINEMA to "Cinema",
         FilterPreset.GOLD to "Gold",
@@ -589,7 +597,7 @@ fun ContextMenuSheet(
 
             if (activeFilter != FilterPreset.NONE) {
                 Text(
-                    text = "Intensitaet ${"%.0f".format(filterIntensity * 100)}%",
+                    text = "Preset-Intensität ${"%.0f".format(filterIntensity * 100)}%",
                     color = Color(0xFFE8E8EA),
                     fontSize = 13.sp,
                 )
@@ -602,14 +610,110 @@ fun ContextMenuSheet(
                     modifier = Modifier.semantics { contentDescription = "intensity_slider" },
                 )
             }
+            Text(
+                text = "Feinabstimmung",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            AdjustmentSlider(
+                label = "Belichtung",
+                value = colorAdjustments.exposure,
+                contentDescription = "adjustment_exposure",
+                color = MenuColors.Filter,
+                onValueChange = {
+                    onColorAdjustmentsChange(colorAdjustments.copy(exposure = it))
+                },
+                onValueChangeFinished = onContinuousEditFinished,
+            )
+            AdjustmentSlider(
+                label = "Kontrast",
+                value = colorAdjustments.contrast,
+                contentDescription = "adjustment_contrast",
+                color = MenuColors.Filter,
+                onValueChange = {
+                    onColorAdjustmentsChange(colorAdjustments.copy(contrast = it))
+                },
+                onValueChangeFinished = onContinuousEditFinished,
+            )
+            AdjustmentSlider(
+                label = "Sättigung",
+                value = colorAdjustments.saturation,
+                contentDescription = "adjustment_saturation",
+                color = MenuColors.Filter,
+                onValueChange = {
+                    onColorAdjustmentsChange(colorAdjustments.copy(saturation = it))
+                },
+                onValueChangeFinished = onContinuousEditFinished,
+            )
+            AdjustmentSlider(
+                label = "Temperatur",
+                value = colorAdjustments.temperature,
+                contentDescription = "adjustment_temperature",
+                color = MenuColors.Filter,
+                onValueChange = {
+                    onColorAdjustmentsChange(colorAdjustments.copy(temperature = it))
+                },
+                onValueChangeFinished = onContinuousEditFinished,
+            )
+            AdjustmentSlider(
+                label = "Farbton",
+                value = colorAdjustments.tint,
+                contentDescription = "adjustment_tint",
+                color = MenuColors.Filter,
+                onValueChange = {
+                    onColorAdjustmentsChange(colorAdjustments.copy(tint = it))
+                },
+                onValueChangeFinished = onContinuousEditFinished,
+            )
+            AdjustmentSlider(
+                label = "Verblassen",
+                value = colorAdjustments.fade,
+                valueRange = 0f..1f,
+                signedValue = false,
+                contentDescription = "adjustment_fade",
+                color = MenuColors.Filter,
+                onValueChange = {
+                    onColorAdjustmentsChange(colorAdjustments.copy(fade = it))
+                },
+                onValueChangeFinished = onContinuousEditFinished,
+            )
             ResetButton(
-                label = "Filter reset",
+                label = "Filter und Korrekturen zurücksetzen",
                 color = MenuColors.Filter,
                 contentDescription = "filter_reset",
                 onClick = onResetFilter,
             )
         }
     }
+}
+
+@Composable
+private fun AdjustmentSlider(
+    label: String,
+    value: Float,
+    contentDescription: String,
+    color: Color,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    valueRange: ClosedFloatingPointRange<Float> = -1f..1f,
+    signedValue: Boolean = true,
+) {
+    val percent = (value * 100f).toInt()
+    val formattedValue = if (signedValue && percent > 0) "+$percent%" else "$percent%"
+    Text(
+        text = "$label $formattedValue",
+        color = Color(0xFFE8E8EA),
+        fontSize = 13.sp,
+    )
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = valueRange,
+        colors = sliderColors(color),
+        modifier = Modifier.semantics { this.contentDescription = contentDescription },
+    )
 }
 
 @Composable

@@ -1,0 +1,38 @@
+Titel
+openVideo: Video Editor
+
+Kurzbeschreibung
+Objekte verfolgen, sanft zoomen und Videos lokal bearbeiten – ohne Cloud.
+
+Vollständige Beschreibung
+Dein Motiv bewegt sich. openVideo hält es im Bild.
+
+openVideo ist ein privater Open-Source-Videoeditor für Android. Tippe eine Person, ein Fahrzeug, ein Tier oder ein anderes Motiv an. Die App berechnet Follow- und Zoom-Kurven direkt auf deinem Gerät und hilft dir, das Motiv während des Clips im Fokus zu halten.
+
+MOTIVE AUTOMATISCH VERFOLGEN
+Wähle dein Motiv mit einem Fingertipp aus. openVideo analysiert seine Bewegung lokal und erstellt passende Follow-Punkte für ein ruhigeres, gezieltes Framing.
+
+SANFTE ZOOM- UND SPEED-KURVEN
+Erzeuge flüssige Übergänge statt harter Sprünge. Steuere Zoom und Wiedergabegeschwindigkeit entlang der Timeline – ohne komplizierte Keyframe-Ansichten.
+
+WERKZEUGE FÜR MOBILE CREATOR
+• Videos trimmen und zuschneiden
+• Formate für Reels, Shorts und klassische Videos wählen
+• Filter anwenden und ihre Intensität anpassen
+• Wiedergabegeschwindigkeit präzise steuern
+• Einzelbilder aus dem Video exportieren
+• Videos unter einem eigenen Dateinamen speichern
+• Projekte sichern und später wieder öffnen
+
+LOKAL UND PRIVAT
+Deine Videos bleiben auf deinem Gerät. openVideo benötigt kein Konto und keine Internetberechtigung. Es gibt keine Werbung, keine Analyse-SDKs und keinen Cloud-Upload.
+
+OPEN SOURCE
+Der Quellcode ist öffentlich und unter der Apache-2.0-Lizenz verfügbar. Fehlerberichte, Ideen und Beiträge aus der Community sind willkommen.
+
+Ideal für Sport-, Reise-, Fahrzeug-, Tier-, Produkt- und Social-Media-Clips, bei denen ein bewegtes Motiv zuverlässig im Mittelpunkt bleiben soll.
+
+Tippe dein Motiv an. Gestalte die Bewegung. Exportiere deinen Clip.
+
+Versionshinweise 0.1.0
+Erste Testversion mit lokalem Objekt-Follow, sanften Zoom- und Speed-Kurven, speicherbaren Projekten sowie Video- und Einzelbildexport.

@@ -1,0 +1,38 @@
+Title
+openVideo: Video Editor
+
+Short description
+Track subjects, create smooth zooms, and edit videos locally — no cloud upload.
+
+Full description
+Your subject moves. openVideo keeps it in frame.
+
+openVideo is a private, open-source video editor for Android. Tap a person, vehicle, animal, or other subject. The app calculates follow and zoom curves directly on your device and helps keep the subject in focus throughout the clip.
+
+AUTOMATIC SUBJECT FOLLOW
+Select your subject with a single tap. openVideo analyzes its movement locally and creates follow points for smoother, more intentional framing.
+
+SMOOTH ZOOM AND SPEED CURVES
+Create fluid transitions instead of abrupt jumps. Control zoom and playback speed along the timeline without a complicated keyframe interface.
+
+TOOLS FOR MOBILE CREATORS
+• Trim and crop videos
+• Choose formats for Reels, Shorts, and standard videos
+• Apply filters and adjust their intensity
+• Fine-tune playback speed
+• Export individual video frames
+• Save videos with your own file name
+• Save projects and reopen them later
+
+LOCAL AND PRIVATE
+Your videos stay on your device. openVideo requires no account and no Internet permission. There are no ads, analytics SDKs, or cloud uploads.
+
+OPEN SOURCE
+The source code is public and available under the Apache 2.0 license. Bug reports, ideas, and community contributions are welcome.
+
+Ideal for sports, travel, vehicle, animal, product, and social clips where a moving subject should remain at the center of attention.
+
+Tap your subject. Shape the movement. Export your clip.
+
+Release notes 0.1.0
+First test release with local object follow, smooth zoom and speed curves, saved projects, video export, and frame export.

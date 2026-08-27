@@ -3,6 +3,7 @@ package com.openvideo.app
 import com.openvideo.core.engine.effects.EffectMapper
 import com.openvideo.core.model.AspectCrop
 import com.openvideo.core.model.AspectRatio
+import com.openvideo.core.model.ColorAdjustments
 import com.openvideo.core.model.ColorFilter
 import com.openvideo.core.model.Easing
 import com.openvideo.core.model.FilterPreset
@@ -58,11 +59,35 @@ class EditorEffectsInstrumentedTest {
                     ),
                 )
 
-                assertEquals("Filter $preset should create one effect", 1, effects.size)
                 assertTrue(
-                    "Filter $preset should map to a Media3 RGB effect",
-                    effects.first()::class.java.name.contains("Rgb"),
+                    "Filter $preset should create at least one visible effect",
+                    effects.isNotEmpty(),
                 )
             }
+    }
+
+    @Test
+    fun mapsManualColorAdjustmentsWithoutPreset() {
+        val effects = EffectMapper.map(
+            listOf(
+                ColorFilter(
+                    startMicros = 0L,
+                    endMicros = Long.MAX_VALUE,
+                    preset = FilterPreset.NONE,
+                    adjustments = ColorAdjustments(
+                        exposure = 0.2f,
+                        contrast = 0.15f,
+                        saturation = 0.3f,
+                        temperature = 0.25f,
+                    ),
+                ),
+            ),
+        )
+        val names = effects.map { it::class.java.simpleName }
+
+        assertTrue(names.any { it.contains("Brightness") })
+        assertTrue(names.any { it.contains("Contrast") })
+        assertTrue(names.any { it.contains("Rgb") })
+        assertTrue(names.any { it.contains("Hsl") })
     }
 }

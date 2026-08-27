@@ -1,0 +1,8 @@
+{
+  "locale": "no-NO",
+  "title": "openVideo: Video Editor",
+  "shortDescription": "Spor motiver, zoom jevnt og rediger videoer privat.",
+  "fullDescription": "Motivet ditt beveger seg. openVideo holder den i rammen.\n\nopenVideo er en privat, åpen kildekode videoredigerer for Android. Trykk på en person, et kjøretøy, et dyr eller et annet motiv. Appen beregner følge- og zoomkurver direkte på enheten din og hjelper til med å holde motivet i fokus gjennom hele klippet.\n\nAUTOMATISK EMNE FØLG\nVelg motivet ditt med ett trykk. openVideo analyserer bevegelsene lokalt og skaper følgepunkter for jevnere innramming.\n\nGLATTE ZOOM OG HASTIGHETSKURVER\nLag flytende overganger i stedet for brå hopp. Kontroller zoom og avspillingshastighet langs tidslinjen uten et komplisert keyframe-grensesnitt.\n\nVERKTØY FOR MOBILSKAPERE\n• Trim og beskjær videoer\n• Velg formater for ruller, shorts og standardvideoer\n• Bruk filtre og juster intensiteten\n• Finjuster avspillingshastigheten\n• Eksporter individuelle videorammer\n• Lagre videoer med ditt eget filnavn\n• Lagre prosjekter og åpne dem på nytt senere\n\nLOKALT OG PRIVAT\nVideoene dine forblir på enheten din. openVideo krever ingen konto og ingen Internett-tillatelse. Det er ingen annonser, analyse-SDK-er eller skyopplastinger.\n\nÅPEN KILDE\nKildekoden er offentlig under Apache 2.0-lisensen. Feilrapporter, ideer og samfunnsbidrag er velkomne.\n\nTrykk på motivet ditt. Form bevegelsen. Eksporter klippet ditt.",
+  "releaseNotes": "Første testutgivelse med lokalt emne følger, jevne zoom- og hastighetskurver, lagrede prosjekter, videoeksport og rammeeksport.",
+  "translationStatus": "machine-draft-needs-native-review"
+}
