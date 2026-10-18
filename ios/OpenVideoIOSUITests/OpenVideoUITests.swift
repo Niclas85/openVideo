@@ -66,6 +66,34 @@ final class OpenVideoUITests: XCTestCase {
         capture("trim-and-text")
     }
 
+    func testCaptureStoreScreenshots() throws {
+        // Capture real editor screens for each required App Store viewport.
+        loadFixture()
+        showStorePreview()
+        capture("store-01-editor")
+        tapChoice("preset_cinematic", row: "preset_choices")
+        showStorePreview()
+        capture("store-02-cinematic")
+        tapQuickAction("action_text")
+        let field = app.textFields["text_overlay_input"]
+        swipeUntilVisible(field)
+        tapVisible(field, in: controls)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "Dein Moment\n")
+        XCTAssertEqual(field.value as? String, "Dein Moment")
+        showStorePreview()
+        capture("store-03-text")
+    }
+
+    private func showStorePreview() {
+        let preview = app.otherElements["preview_surface"]
+        // On iPad the preview is alongside, rather than inside, the controls.
+        if !fullyVisible(preview, in: app) {
+            swipeUntilVisible(preview, upwards: false)
+        }
+        XCTAssertTrue(fullyVisible(preview, in: app))
+    }
+
     func testUndoRedoAndProjectReload() throws {
         loadFixture()
         XCTAssertTrue(app.sliders["timeline_scrubber"].waitForExistence(timeout: 10))
@@ -487,7 +515,14 @@ final class OpenVideoUITests: XCTestCase {
         let expected = playing ? "playing" : "paused"
         for _ in 0..<3 {
             if toggle.value as? String == expected { return }
-            tapVisible(toggle, in: app)
+            // showAppButton already revealed the control. Avoid several extra
+            // geometry snapshots here: on a busy simulator the ten-second
+            // sample can end between reading the state and tapping the button.
+            toggle.tap()
+            let settled = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", expected), object: toggle
+            )
+            if XCTWaiter.wait(for: [settled], timeout: 2) == .completed { return }
         }
         XCTAssertEqual(toggle.value as? String, expected)
     }
