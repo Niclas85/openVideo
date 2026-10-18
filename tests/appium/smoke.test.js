@@ -6,13 +6,14 @@ const capabilities = {
     'appium:appPackage': 'com.openvideo.app.debug',
     'appium:appActivity': 'com.openvideo.app.MainActivity',
     'appium:udid': process.env.APPIUM_UDID || 'emulator-5554',
-    'appium:noReset': false,
+    'appium:noReset': true,
+    'appium:forceAppLaunch': true,
     'appium:newCommandTimeout': 120,
 };
 
 const wdOpts = {
     hostname: '127.0.0.1',
-    port: 4723,
+    port: Number(process.env.APPIUM_PORT || 4723),
     logLevel: 'info',
     capabilities,
 };
@@ -33,22 +34,27 @@ async function run() {
         assert(pkg === 'com.openvideo.app.debug', `expected debug package, got ${pkg}`);
         console.log(`  OK: current package = ${pkg}`);
 
-        console.log('--- Test 2: Editor hint text is shown ---');
-        const hint = await driver.$('~preview_hint');
-        await hint.waitForExist({ timeout: 5000 });
-        console.log('  OK: hint visible');
+        console.log('--- Test 2: Editor preview is shown ---');
+        const previewSurface = await driver.$('~preview_surface');
+        await previewSurface.waitForExist({ timeout: 10000 });
+        console.log('  OK: preview visible');
 
-        console.log('--- Test 3: Bundled test video opens the editor ---');
+        console.log('--- Test 3: Open bundled video or retain restored project ---');
         const testVideo = await driver.$('~load_test_video');
-        await testVideo.waitForExist({ timeout: 5000 });
-        await testVideo.click();
+        if (await testVideo.isExisting()) {
+            await driver.$('~preview_hint').waitForExist({ timeout: 5000 });
+            await testVideo.click();
+        }
 
-        const timeline = await driver.$('~timeline_scrubber');
+        const timeline = await driver.$('~Videoposition');
         await timeline.waitForExist({ timeout: 10000 });
+        const saveReady = await driver.$('~save_project');
+        await driver.waitUntil(() => saveReady.isEnabled(), {
+            timeout: 10000, timeoutMsg: 'No video project loaded',
+        });
         console.log('  OK: timeline visible');
 
         console.log('--- Test 4: Tap-to-Edit selects a focus point ---');
-        const previewSurface = await driver.$('~preview_surface');
         const rect = await previewSurface.getElementRect(previewSurface.elementId);
         const cx = Math.floor(rect.x + rect.width / 2);
         const cy = Math.floor(rect.y + rect.height / 2);
@@ -60,7 +66,11 @@ async function run() {
             .perform();
         await driver.pause(500);
 
-        const followAction = await driver.$('~action_follow');
+        // Small screens scroll the editor, so off-screen actions must be brought
+        // into view just as a person would. Never clear saved app data for setup.
+        const followAction = await driver.$(
+            'android=new UiScrollable(new UiSelector().scrollable(true)).setAsVerticalList().scrollIntoView(new UiSelector().description("action_follow"))',
+        );
         await followAction.waitForExist({ timeout: 5000 });
         console.log('  OK: editor actions visible after preview tap');
 
@@ -75,7 +85,7 @@ async function run() {
         await loadProject.click();
 
         const savedProject = await driver.$(
-            '//*[starts-with(@content-desc, "load_saved_project_")]',
+            'android=new UiSelector().descriptionStartsWith("load_saved_project_")',
         );
         await savedProject.waitForExist({ timeout: 5000 });
         await savedProject.click();

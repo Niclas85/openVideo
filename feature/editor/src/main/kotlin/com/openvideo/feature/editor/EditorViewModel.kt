@@ -53,6 +53,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -101,6 +104,8 @@ data class EditorUiState(
     val stabilizationEnabled: Boolean = false,
     val exporting: Boolean = false,
     val exportError: String? = null,
+    val exportProgressPercent: Int? = null,
+    val completedExport: CompletedExport? = null,
     val trimInMicros: Long = 0L,
     val trimOutMicros: Long = 0L,
     val textOverlay: TextOverlayState? = null,
@@ -115,7 +120,12 @@ data class EditorUiState(
     val processingProgressPercent: Int? = null,
     val processingLabel: String? = null,
     val savedProjects: List<StoredProjectSummary> = emptyList(),
+    val saveStatus: String = "",
+    val canRestoreProject: Boolean = false,
+    val trashedProjects: List<StoredProjectSummary> = emptyList(),
 )
+
+data class CompletedExport(val file: File, val uri: Uri?, val mimeType: String)
 
 enum class EditorPreset(val displayName: String) {
     REELS("Reels 9:16"),
@@ -132,6 +142,7 @@ enum class TrackingQuality(val displayName: String) {
 }
 
 private data class EditSnapshot(
+    val selection: Selection?,
     val audioMuted: Boolean,
     val zoomFactor: Float,
     val zoomKeyframes: List<ValueKeyframe>,
@@ -233,6 +244,7 @@ sealed interface ContextAction {
     data object AddText : ContextAction
     data object AddSticker : ContextAction
     data object ExportFrame : ContextAction
+    data object ExportOriginalFrame : ContextAction
     data object ToggleOptimize : ContextAction
     data object ToggleStabilize : ContextAction
 }
@@ -251,6 +263,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val detector = ObjectDetectorWrapper(application)
     private val prefs = application.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    val players = engine.playback.players
     val player: Player get() = engine.playback.player
 
     private val _state = MutableStateFlow(EditorUiState())
@@ -271,6 +284,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var autosaveJob: Job? = null
     private var saveJob: Job? = null
     private var validationJob: Job? = null
+    private var pendingLoadJob: Job? = null
     private var activeExportFile: File? = null
     private var continuousEditInProgress = false
     private val processingMutex = Mutex()
@@ -280,7 +294,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val redoStack = ArrayDeque<EditSnapshot>()
 
     init {
-        engine.playback.player.addListener(
+        engine.playback.addListener(
             object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     Log.w(TAG, "Player failed to load media", error)
@@ -299,7 +313,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun restoreLastSession() {
-        viewModelScope.launch {
+        pendingLoadJob = viewModelScope.launch {
             refreshSavedProjects()
             val projectId = prefs.getString(KEY_LAST_PROJECT_ID, null)
             val project = withContext(Dispatchers.IO) {
@@ -326,13 +340,77 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshSavedProjects() {
         viewModelScope.launch {
-            val projects = withContext(Dispatchers.IO) { storage.summaries() }
-            _state.update { it.copy(savedProjects = projects) }
+            try {
+                val projects = withContext(Dispatchers.IO) { storage.summaries() }
+                val trash = withContext(Dispatchers.IO) { storage.trashSummaries() }
+                _state.update { it.copy(savedProjects = projects, trashedProjects = trash) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                _events.tryEmit(EditorEvent.ShowToast("Projektliste konnte nicht geladen werden"))
+            }
+        }
+    }
+
+    fun renameProject(projectId: String, name: String) = manageProject {
+        if (_state.value.project?.id == projectId) {
+            val clean = name.trim().take(100)
+            require(clean.isNotEmpty()) { "Bitte einen Namen eingeben" }
+            _state.update { it.copy(project = it.project?.copy(name = clean)) }
+            onSaveProject()
+        } else withContext(Dispatchers.IO) { storage.rename(projectId, name) }
+    }
+
+    fun duplicateProject(projectId: String) = manageProject {
+        val current = _state.value.project?.takeIf { it.id == projectId }
+        withContext(Dispatchers.IO) {
+            current?.let(storage::save)
+            storage.duplicate(projectId)
+        }
+    }
+
+    private var trashedProjectId: String? = null
+
+    fun deleteProject(projectId: String) = manageProject {
+        if (_state.value.project?.id == projectId) {
+            val current = _state.value.project!!
+            autosaveJob?.cancelAndJoin()
+            saveJob?.cancelAndJoin()
+            withContext(Dispatchers.IO) { storage.save(current) }
+            clearCurrentVideo("Projekt in den Papierkorb verschoben; Quellvideo bleibt erhalten")
+        }
+        withContext(Dispatchers.IO) { storage.moveToTrash(projectId) }
+        trashedProjectId = projectId
+        _state.update { it.copy(canRestoreProject = true) }
+    }
+
+    fun restoreDeletedProject() = manageProject {
+        val id = trashedProjectId ?: return@manageProject
+        withContext(Dispatchers.IO) { storage.restoreFromTrash(id) }
+        trashedProjectId = null
+        _state.update { it.copy(canRestoreProject = false) }
+    }
+
+    fun restoreProject(projectId: String) = manageProject {
+        withContext(Dispatchers.IO) { storage.restoreFromTrash(projectId) }
+        if (trashedProjectId == projectId) {
+            trashedProjectId = null
+            _state.update { it.copy(canRestoreProject = false) }
+        }
+    }
+
+    private fun manageProject(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try { action(); refreshSavedProjects() }
+            catch (error: Exception) {
+                if (error is CancellationException) throw error
+                _events.tryEmit(EditorEvent.ShowToast(error.message ?: "Projektaktion fehlgeschlagen"))
+            }
         }
     }
 
     fun loadSavedProject(projectId: String) {
-        viewModelScope.launch {
+        pendingLoadJob?.cancel()
+        pendingLoadJob = viewModelScope.launch {
             val project = withContext(Dispatchers.IO) { storage.loadById(projectId) }
             if (project == null) {
                 refreshSavedProjects()
@@ -351,6 +429,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onVideoSelected(uri: Uri) {
+        // A slow session restore or earlier project selection must not replace
+        // the video the user has just selected.
+        pendingLoadJob?.cancel()
+        pendingLoadJob = null
         Log.d(TAG, "onVideoSelected: $uri")
         runCatching {
             getApplication<Application>().contentResolver
@@ -378,11 +460,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleOriginalPreview() {
         val enabled = !_state.value.previewOriginal
         _state.update { it.copy(previewOriginal = enabled) }
-        if (enabled) {
-            engine.playback.applyEffects(emptyList())
-        } else {
-            applyEffectsToPreview()
-        }
+        applyEffectsToPreview()
         _events.tryEmit(EditorEvent.ShowToast(if (enabled) "Original-Vorschau" else "Bearbeitete Vorschau"))
     }
 
@@ -455,6 +533,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadTestVideo() {
+        pendingLoadJob?.cancel()
+        pendingLoadJob = null
         val app = getApplication<Application>()
         val target = File(app.cacheDir, TEST_VIDEO_ASSET)
         runCatching {
@@ -477,7 +557,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         redoStack.clear()
         continuousEditInProgress = false
         val project = Project(
-            name = "Untitled",
+            name = "Video ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}",
             tracks = listOf(
                 Track(
                     kind = TrackKind.VIDEO,
@@ -500,6 +580,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         exo.volume = 1f
         exo.setPlaybackSpeed(1f)
         lastAppliedEffects = emptyList()
+        engine.playback.applyEffects(emptyList())
 
         if (persist) {
             prefs.edit().putString(KEY_LAST_URI, uri.toString()).apply()
@@ -551,7 +632,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             ?: error("Project has no video clip")
         val uri = Uri.parse(clip.sourceUri)
         val effects = clip.effects
-        val zoom = effects.filterIsInstance<Zoom>().lastOrNull()
+        val zoomEffects = effects.filterIsInstance<Zoom>()
+        val stabilization = zoomEffects.firstOrNull { it.id == "editor-stabilization" }
+            ?: zoomEffects.firstOrNull().takeIf { zoomEffects.size > 1 }
+        val zoom = zoomEffects.lastOrNull { it !== stabilization }
+        val stabilizedFrames = stabilization?.focusKeyframes.orEmpty().map { focus ->
+            val factor = stabilization!!.factorKeyframes.floatValueAt(focus.timeMicros, 1.1f)
+            StabilizationKeyframe(focus.timeMicros, focus.point, factor, ((factor - 1f) / 0.34f).coerceIn(0f, 1f))
+        }
         val speed = effects.filterIsInstance<SpeedRamp>().lastOrNull()
         val filter = effects.filterIsInstance<ColorFilter>().lastOrNull()
         val aspect = effects.filterIsInstance<AspectCrop>().lastOrNull()
@@ -620,6 +708,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 ?.map { ValueKeyframe(it.timeMicros, it.value) }
                 .orEmpty(),
             aspectCrop = aspect?.target ?: AspectRatio.ORIGINAL,
+            stabilizationEnabled = stabilization != null,
+            stabilizationKeyframes = stabilizedFrames,
             trimInMicros = clip.sourceInMicros.coerceAtLeast(0L),
             trimOutMicros = clip.sourceOutMicros.coerceAtLeast(0L),
             textOverlay = text?.let {
@@ -643,6 +733,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             },
             calculatedFollowKeyframes = followFrames,
             savedProjects = _state.value.savedProjects,
+            trashedProjects = _state.value.trashedProjects,
+            canRestoreProject = _state.value.canRestoreProject,
+            saveStatus = "Gespeichert",
         )
         lastAppliedEffects = effects
         engine.playback.applyEffects(lastAppliedEffects)
@@ -706,6 +799,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun clearCurrentVideo(message: String) {
+        pendingLoadJob?.cancel()
+        pendingLoadJob = null
         cancelProjectScopedWork()
         runCatching {
             engine.playback.player.stop()
@@ -742,15 +837,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun scheduleAutosave() {
         val project = _state.value.project ?: return
+        _state.update { it.copy(saveStatus = "Ungespeichert") }
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch {
             delay(AUTOSAVE_DELAY_MS)
             runCatching {
                 withContext(Dispatchers.IO) { storage.save(project) }
             }.onSuccess {
-                prefs.edit().putString(KEY_LAST_PROJECT_ID, project.id).apply()
+                if (_state.value.project == project) {
+                    prefs.edit().putString(KEY_LAST_PROJECT_ID, project.id).apply()
+                    _state.update { it.copy(saveStatus = "Gespeichert") }
+                }
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.w(TAG, "Autosave failed", it)
+                if (_state.value.project == project) {
+                    _state.update { it.copy(saveStatus = "Speichern fehlgeschlagen – bitte erneut speichern") }
+                }
             }
         }
     }
@@ -786,6 +889,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         speedPreviewJob?.cancel()
         _state.update {
             it.copy(
+                selection = snapshot.selection,
                 audioMuted = snapshot.audioMuted,
                 previewOriginal = false,
                 zoomFactor = snapshot.zoomFactor,
@@ -883,6 +987,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             ContextAction.FollowObject -> onFollowObject()
             ContextAction.ExportFrame -> onExportFrame()
+            ContextAction.ExportOriginalFrame -> onExportFrame(original = true)
             ContextAction.ToggleOptimize -> toggleOptimize()
             ContextAction.ToggleStabilize -> toggleStabilize()
         }
@@ -1491,17 +1596,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onExport(fileName: String? = null) {
         if (exportJob?.isActive == true) return
+        applyEffectsToPreview()
         val project = _state.value.project ?: return
         val safeName = fileName.toSafeExportFileName()
         val app = getApplication<Application>()
-        val output = File(
-            File(app.cacheDir, "exports").apply { mkdirs() },
-            safeName,
-        )
+        val output = File(File(app.cacheDir, "exports").apply { mkdirs() },
+            "${System.currentTimeMillis()}_$safeName")
         activeExportFile = output
         exportJob = viewModelScope.launch {
-            _state.update { it.copy(exporting = true, exportError = null) }
+            _state.update { it.copy(exporting = true, exportError = null, exportProgressPercent = null, completedExport = null) }
             try {
+                check(app.cacheDir.usableSpace >= 100L * 1024L * 1024L) {
+                    "Zu wenig freier Speicher. Bitte mindestens 100 MB freigeben."
+                }
                 if (output.exists()) {
                     output.delete()
                 }
@@ -1509,6 +1616,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     project = project,
                     outputPath = output.absolutePath,
                     removeAudio = _state.value.audioMuted,
+                    onProgress = { progress -> _state.update { it.copy(exportProgressPercent = progress) } },
                 )
                 val publishedUri = publishMedia(
                     source = output,
@@ -1518,6 +1626,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     relativePath = "Movies/openVideo",
                 )
                 _events.tryEmit(EditorEvent.ExportFinished(output, publishedUri))
+                _state.update { it.copy(completedExport = CompletedExport(output, publishedUri, "video/mp4")) }
+                if (publishedUri != null) output.delete()
                 _events.tryEmit(
                     EditorEvent.ShowToast(
                         if (publishedUri != null) {
@@ -1539,8 +1649,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 if (activeExportFile == output) {
                     activeExportFile = null
                     exportJob = null
+                    _state.update { it.copy(exporting = false, exportProgressPercent = null) }
                 }
-                _state.update { it.copy(exporting = false) }
             }
         }
     }
@@ -1549,18 +1659,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         exportJob?.cancel()
     }
 
-    private fun onExportFrame() {
+    fun dismissCompletedExport() { _state.update { it.copy(completedExport = null) } }
+
+    private fun onExportFrame(original: Boolean = false) {
+        if (exportJob?.isActive == true) return
+        applyEffectsToPreview()
+        val project = _state.value.project ?: return
         val sourceUri = sourceUri() ?: return
         val app = getApplication<Application>()
         val frameMicros = currentSourceMicros()
+        val playheadMicros = currentPlayheadMicros()
         val frameName = "frame_${System.currentTimeMillis()}.png"
         val output = File(
             File(app.cacheDir, "frames").apply { mkdirs() },
             frameName,
         )
-        viewModelScope.launch {
+        activeExportFile = output
+        exportJob = viewModelScope.launch {
+            _state.update { it.copy(exporting = true, exportError = null, completedExport = null) }
             try {
-                val success = withContext(Dispatchers.IO) {
+                val success = if (!original) {
+                    engine.exporter.exportFrame(project, playheadMicros, output)
+                    true
+                } else withContext(Dispatchers.IO) {
                     val bitmap = FrameGrabber.grab(app, sourceUri, frameMicros) ?: return@withContext false
                     try {
                         output.outputStream().use { stream ->
@@ -1579,6 +1700,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         relativePath = "Pictures/openVideo",
                     )
                     _events.tryEmit(EditorEvent.FrameExportFinished(output, publishedUri))
+                    _state.update { it.copy(completedExport = CompletedExport(output, publishedUri, "image/png")) }
+                    if (publishedUri != null) output.delete()
                     _events.tryEmit(
                         EditorEvent.ShowToast(
                             if (publishedUri != null) {
@@ -1592,25 +1715,40 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     _events.tryEmit(EditorEvent.ShowToast("Frame konnte nicht gelesen werden"))
                 }
             } catch (t: Throwable) {
+                output.delete()
+                if (t is CancellationException) {
+                    _events.tryEmit(EditorEvent.ShowToast("Frame-Export abgebrochen"))
+                    throw t
+                }
                 Log.e(TAG, "Frame export failed", t)
                 _events.tryEmit(EditorEvent.ShowToast("Frame-Export fehlgeschlagen: ${t.message}"))
+            } finally {
+                if (activeExportFile == output) {
+                    activeExportFile = null
+                    exportJob = null
+                    _state.update { it.copy(exporting = false, exportProgressPercent = null) }
+                }
             }
         }
     }
 
     fun onSaveProject() {
+        applyEffectsToPreview()
         val project = _state.value.project ?: return
         autosaveJob?.cancel()
         saveJob?.cancel()
         val job = viewModelScope.launch {
+            _state.update { it.copy(saveStatus = "Speichern …") }
             try {
                 val saved = withContext(Dispatchers.IO) { storage.save(project) }
                 prefs.edit().putString(KEY_LAST_PROJECT_ID, project.id).apply()
+                if (_state.value.project == project) _state.update { it.copy(saveStatus = "Gespeichert") }
                 refreshSavedProjects()
                 _events.tryEmit(EditorEvent.ShowToast("Projekt gespeichert: ${saved.name}"))
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 Log.e(TAG, "Project save failed", t)
+                _state.update { it.copy(saveStatus = "Speichern fehlgeschlagen – bitte erneut speichern") }
                 _events.tryEmit(EditorEvent.ShowToast("Projekt konnte nicht gespeichert werden"))
             } finally {
                 if (saveJob === coroutineContext[Job]) {
@@ -1665,18 +1803,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun applyEffectsToPreview() {
         val s = _state.value
-        if (s.previewOriginal) {
-            val effects = emptyList<Effect>()
-            if (effects != lastAppliedEffects) {
-                lastAppliedEffects = effects
-                engine.playback.applyEffects(effects)
-            }
-            return
-        }
         val focus = s.selection?.focusPoint ?: NormalizedPoint(0.5f, 0.5f)
         val effects = buildList<Effect> {
             if (s.audioMuted) {
-                add(AudioMute(startMicros = 0L, endMicros = Long.MAX_VALUE))
+                add(AudioMute(id = "editor-mute", startMicros = 0L, endMicros = Long.MAX_VALUE))
             }
             if (s.aspectCrop != AspectRatio.ORIGINAL) {
                 add(makeAspect(s.aspectCrop))
@@ -1707,31 +1837,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 add(makeSticker(s.stickerOverlay))
             }
         }
-        val previewEffects = effects
+        // Persist edits independently of how (or whether) the preview is rendered.
+        persistEditState(effects, s)
+        val previewEffects = if (s.previewOriginal) emptyList() else effects
         if (previewEffects == lastAppliedEffects) return
         lastAppliedEffects = previewEffects
         Log.d(TAG, "applyEffects: ${effects.size} effects -> ${effects.map { it::class.simpleName }}")
-        persistEditState(effects, s)
         engine.playback.applyEffects(previewEffects)
     }
 
     private fun persistEditState(effects: List<Effect>, state: EditorUiState) {
         val project = state.project ?: return
-        val tracks = project.tracks.mapIndexed { trackIndex, track ->
-            if (trackIndex != 0) return@mapIndexed track
-            track.copy(
-                clips = track.clips.mapIndexed { clipIndex, clip ->
-                    if (clipIndex != 0) clip else clip.copy(
-                        effects = effects,
-                        speed = state.playbackSpeed,
-                        volume = if (state.audioMuted) 0f else 1f,
-                    )
-                },
-                muted = state.audioMuted,
-            )
+        val updated = state.synchronizedProject(effects) ?: return
+        if (updated != project) {
+            _state.update { it.copy(project = updated) }
+            scheduleAutosave()
         }
-        _state.update { it.copy(project = project.copy(tracks = tracks)) }
-        scheduleAutosave()
     }
 
     private fun updateTrim(trimInMicros: Long, trimOutMicros: Long) {
@@ -1739,11 +1860,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         speedPreviewJob?.cancel()
         val project = _state.value.project ?: return
         val durationMicros = currentDurationMicros()
-        val safeIn = trimInMicros.coerceIn(0L, durationMicros)
-        val safeOut = trimOutMicros
-            .takeIf { it > 0L }
-            ?.coerceIn(safeIn + 500_000L, durationMicros)
-            ?: 0L
+        val (safeIn, safeOut) = safeTrimRange(trimInMicros, trimOutMicros, durationMicros)
         val updated = project.updateFirstClip { clip ->
             clip.copy(sourceInMicros = safeIn, sourceOutMicros = safeOut)
         }
@@ -1780,6 +1897,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun makeAspect(target: AspectRatio): Effect = AspectCrop(
+        id = "editor-aspect",
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         target = target,
@@ -1790,6 +1908,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         factor: Float,
         startMicros: Long,
     ): Effect = Zoom(
+        id = "editor-zoom",
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         focusPoint = point,
@@ -1800,6 +1919,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         box: DetectedBox,
         factor: Float,
     ): Effect = Zoom(
+        id = "editor-zoom",
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         focusPoint = box.centerPoint(),
@@ -1810,6 +1930,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         point: NormalizedPoint,
         keyframes: List<ValueKeyframe>,
     ): Effect = Zoom(
+        id = "editor-zoom",
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         focusPoint = point,
@@ -1825,6 +1946,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private fun makeSpeedRamp(keyframes: List<ValueKeyframe>): Effect = SpeedRamp(
+        id = "editor-speed",
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         factorKeyframes = keyframes
@@ -1849,6 +1971,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val safeMultiplier = zoomMultiplier.coerceIn(0.35f, 2.4f)
         val fallbackZoom = ((first?.zoomFactor ?: 1f) * safeMultiplier).coerceIn(1f, 5f)
         return Zoom(
+            id = "editor-zoom",
             startMicros = 0L,
             endMicros = Long.MAX_VALUE,
             focusPoint = first?.box?.centerPoint() ?: NormalizedPoint(0.5f, 0.5f),
@@ -1875,6 +1998,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             .distinctBy { it.playheadMicros }
         val first = clean.firstOrNull()
         return Zoom(
+            id = "editor-stabilization",
             startMicros = 0L,
             endMicros = Long.MAX_VALUE,
             focusPoint = first?.focusPoint ?: NormalizedPoint(0.5f, 0.5f),
@@ -1900,6 +2024,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         intensity: Float,
         adjustments: ColorAdjustments,
     ): Effect = ColorFilter(
+        id = "editor-color",
         startMicros = 0L,
         endMicros = Long.MAX_VALUE,
         preset = preset,
@@ -1908,6 +2033,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private fun makeText(text: TextOverlayState): Effect = TextEffect(
+        id = "editor-text",
         startMicros = text.startMicros,
         endMicros = text.endMicros,
         text = text.text.ifBlank { "Text" },
@@ -1917,6 +2043,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private fun makeSticker(sticker: StickerOverlayState): Effect = StickerEffect(
+        id = "editor-sticker",
         startMicros = sticker.startMicros,
         endMicros = sticker.endMicros,
         sticker = sticker.sticker,
@@ -2098,21 +2225,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun followSampleTimes(startMicros: Long, endMicros: Long): List<Long> {
-        val safeStart = startMicros.coerceAtLeast(0L)
-        val safeEnd = endMicros.coerceAtLeast(safeStart)
-        val samples = mutableListOf<Long>()
-        var time = safeStart
-        while (time <= safeEnd && samples.size < FOLLOW_MAX_SAMPLES) {
-            samples += time
-            time += FOLLOW_SAMPLE_STEP_MICROS
-        }
-        if (samples.isEmpty() || samples.last() < safeEnd && samples.size < FOLLOW_MAX_SAMPLES) {
-            samples += safeEnd
-        }
-        return samples.distinct()
+        return fullRangeSampleTimes(startMicros, endMicros, FOLLOW_SAMPLE_STEP_MICROS, FOLLOW_MAX_SAMPLES)
     }
 
-    private fun buildFollowKeyframes(
+    private suspend fun buildFollowKeyframes(
         app: Application,
         uri: Uri,
         sampleTimes: List<Long>,
@@ -2120,8 +2236,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         initialBox: DetectedBox,
         onProgress: (Int) -> Unit,
     ): List<FollowKeyframe> {
-        var previousFrame: Bitmap? = sampleTimes.firstOrNull()
-            ?.let { FrameGrabber.grab(app, uri, it) }
+        val frames = FrameGrabber.Session(app, uri, maxEdge = 1280)
+        var previousFrame: Bitmap? = sampleTimes.firstOrNull()?.let(frames::grab)
         val trackedBoxes = mutableListOf(
             (sampleTimes.firstOrNull() ?: trimInMicros) to initialBox,
         )
@@ -2130,7 +2246,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val workSamples = sampleTimes.drop(1)
             val totalWork = workSamples.size.coerceAtLeast(1)
             workSamples.forEachIndexed { index, sampleMicros ->
-                val frame = FrameGrabber.grab(app, uri, sampleMicros)
+                currentCoroutineContext().ensureActive()
+                val frame = frames.grab(sampleMicros)
                 val candidates = frame?.let(::detectBoxes).orEmpty()
                 val detected = candidates.bestFollowMatch(previous, trackedLabel)
                 val template = frame?.let { current ->
@@ -2150,10 +2267,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         "center=${next.centerPoint()} rawZoom=${next.recommendedFollowZoomFactor()} " +
                         "detected=${detected != null} template=${template != null}",
                 )
+                currentCoroutineContext().ensureActive()
                 onProgress((((index + 1).toFloat() / totalWork) * 92f).toInt())
             }
         } finally {
             previousFrame?.recycle()
+            frames.close()
         }
 
         onProgress(96)
@@ -2250,6 +2369,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         Log.d(TAG, "onCleared")
+        pendingLoadJob?.cancel()
         cancelProjectScopedWork()
         activeExportFile?.delete()
         detector.close()
@@ -2317,6 +2437,7 @@ private fun NormalizedPoint.toSavedDetectionBox(zoomFactor: Float): DetectedBox 
 
 private fun EditorUiState.toSnapshot(): EditSnapshot =
     EditSnapshot(
+        selection = selection,
         audioMuted = audioMuted,
         zoomFactor = zoomFactor,
         zoomKeyframes = zoomKeyframes,
@@ -2424,21 +2545,10 @@ private fun stabilizationSampleTimes(
     startMicros: Long,
     endMicros: Long,
 ): List<Long> {
-    val safeStart = startMicros.coerceAtLeast(0L)
-    val safeEnd = endMicros.coerceAtLeast(safeStart)
-    val samples = mutableListOf<Long>()
-    var time = safeStart
-    while (time <= safeEnd && samples.size < STABILIZE_MAX_SAMPLES) {
-        samples += time
-        time += STABILIZE_SAMPLE_STEP_MICROS
-    }
-    if ((samples.isEmpty() || samples.last() < safeEnd) && samples.size < STABILIZE_MAX_SAMPLES) {
-        samples += safeEnd
-    }
-    return samples.distinct()
+    return fullRangeSampleTimes(startMicros, endMicros, STABILIZE_SAMPLE_STEP_MICROS, STABILIZE_MAX_SAMPLES)
 }
 
-private fun analyzeOptimization(
+private suspend fun analyzeOptimization(
     app: Application,
     uri: Uri,
     sampleTimes: List<Long>,
@@ -2446,8 +2556,10 @@ private fun analyzeOptimization(
 ): OptimizationResult {
     val stats = mutableListOf<FrameStats>()
     val total = sampleTimes.size.coerceAtLeast(1)
+    FrameGrabber.Session(app, uri, maxEdge = 640).use { frames ->
     sampleTimes.forEachIndexed { index, timeMicros ->
-        val bitmap = FrameGrabber.grab(app, uri, timeMicros)
+        currentCoroutineContext().ensureActive()
+        val bitmap = frames.grab(timeMicros)
         if (bitmap != null) {
             try {
                 stats += bitmap.frameStats()
@@ -2455,7 +2567,9 @@ private fun analyzeOptimization(
                 bitmap.recycle()
             }
         }
+        currentCoroutineContext().ensureActive()
         onProgress((((index + 1).toFloat() / total) * 100f).toInt())
+    }
     }
 
     val avg = stats.averageStats()
@@ -2533,7 +2647,7 @@ private fun Bitmap.frameStats(): FrameStats {
     )
 }
 
-private fun buildStabilizationKeyframes(
+private suspend fun buildStabilizationKeyframes(
     app: Application,
     uri: Uri,
     sampleTimes: List<Long>,
@@ -2541,7 +2655,8 @@ private fun buildStabilizationKeyframes(
     onProgress: (Int) -> Unit,
 ): List<StabilizationKeyframe> {
     val firstTime = sampleTimes.firstOrNull() ?: trimInMicros
-    var previousFrame = FrameGrabber.grab(app, uri, firstTime)
+    val frames = FrameGrabber.Session(app, uri, maxEdge = 640)
+    var previousFrame = frames.grab(firstTime)
     val keyframes = mutableListOf(
         StabilizationKeyframe(
             playheadMicros = (firstTime - trimInMicros).coerceAtLeast(0L),
@@ -2558,7 +2673,8 @@ private fun buildStabilizationKeyframes(
     val total = workSamples.size.coerceAtLeast(1)
     try {
         workSamples.forEachIndexed { index, timeMicros ->
-            val currentFrame = FrameGrabber.grab(app, uri, timeMicros)
+            currentCoroutineContext().ensureActive()
+            val currentFrame = frames.grab(timeMicros)
             val motion = previousFrame?.let { previous ->
                 currentFrame?.let { current -> estimateFrameShift(previous, current) }
             } ?: FrameMotion(0f, 0f)
@@ -2588,10 +2704,12 @@ private fun buildStabilizationKeyframes(
                 previousFrame?.recycle()
                 previousFrame = currentFrame
             }
+            currentCoroutineContext().ensureActive()
             onProgress((((index + 1).toFloat() / total) * 100f).toInt())
         }
     } finally {
         previousFrame?.recycle()
+        frames.close()
     }
     return keyframes.smoothedStabilizationMotion()
 }

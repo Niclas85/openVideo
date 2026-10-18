@@ -1,6 +1,6 @@
 # openVideo
 
-Open-source Android video editor for local, mobile-first edits: object follow, smooth zoom, speed curves, filters, trim, frame export, optimize and stabilize.
+Open-source Android and iPhone video editor for local, mobile-first edits: object follow, smooth zoom, speed curves, filters, trim, frame export, optimize and stabilize.
 
 openVideo is built for quick phone editing without cloud upload or account friction. Pick a video, tap the thing you care about, and build an edit where the subject stays in frame.
 
@@ -49,12 +49,11 @@ openVideo is in active development. Core editing features are available, but tra
 
 | Area | Technology |
 | --- | --- |
-| Language | Kotlin 2.1 |
-| UI | Jetpack Compose, Material 3, Compose Navigation |
-| Build | Gradle 8.10, Kotlin DSL, Version Catalog |
-| Playback and export | AndroidX Media3, ExoPlayer, Transformer, Effects |
-| Object detection | MediaPipe Tasks Vision |
-| Min / target SDK | 27 / 35 |
+| Android | Kotlin 2.1, Jetpack Compose, Media3, MediaPipe |
+| iPhone | Swift, SwiftUI, AVFoundation, Vision, Core Image |
+| Build | Gradle 8.10 and Xcode 26/XcodeGen |
+| Android min / target SDK | 27 / 36 |
+| iOS deployment target | 17.0 |
 | License | Apache 2.0 |
 
 ## Project structure
@@ -65,8 +64,9 @@ openVideo/
 ├── core/
 │   ├── model/          Project, track, clip, effect and keyframe data
 │   └── engine/         Playback, export, effects and tracking wrappers
-└── feature/
-    └── editor/         Editor screen, ViewModel and editing UI
+├── feature/
+│   └── editor/         Android editor screen, ViewModel and editing UI
+└── ios/                Native SwiftUI iPhone/iPad app and Xcode project
 ```
 
 Edits are stored non-destructively in the `Project` model. Preview and export are rendered from the same editing data.
@@ -99,6 +99,20 @@ Run tests:
 ```
 
 On macOS and Linux, use `./gradlew` instead of `.\gradlew`.
+
+Build the native iPhone app on macOS:
+
+```bash
+cd ios
+xcodegen generate --spec project.yml
+xcodebuild -project OpenVideoIOS.xcodeproj \
+  -scheme OpenVideoIOS \
+  -sdk iphonesimulator \
+  -destination 'platform=iOS Simulator,name=iPhone 15 Pro Max' \
+  build
+```
+
+See [`ios/README.md`](ios/README.md) for simulator tests, architecture, privacy and platform-equivalence notes.
 
 ## Open-source marketing checklist
 

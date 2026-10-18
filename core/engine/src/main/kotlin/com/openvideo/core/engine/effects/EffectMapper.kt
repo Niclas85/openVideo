@@ -64,6 +64,7 @@ object EffectMapper {
     fun mapForExport(
         effects: List<Effect>,
         outputDimensions: ExportDimensions? = null,
+        frozenTimeMicros: Long? = null,
     ): MappedEffects {
         val audioProcessors = mutableListOf<AudioProcessor>()
         val videoEffects = mutableListOf<Media3Effect>()
@@ -86,6 +87,15 @@ object EffectMapper {
                     } ?: mapAspectCrop(effect)
                     presentation?.let(videoEffects::add)
                 }
+                is Zoom -> {
+                    val zoom = AnimatedZoomTransformation(effect)
+                    videoEffects += if (frozenTimeMicros == null) zoom else object : MatrixTransformation {
+                        override fun configure(inputWidth: Int, inputHeight: Int): Size = zoom.configure(inputWidth, inputHeight)
+                        override fun getMatrix(presentationTimeUs: Long): Matrix = zoom.getMatrix(frozenTimeMicros)
+                    }
+                }
+                is TextEffect -> videoEffects += mapText(effect, frozenTimeMicros)
+                is StickerEffect -> videoEffects += mapSticker(effect, frozenTimeMicros)
                 else -> videoEffects += map(listOf(effect))
             }
         }
@@ -180,7 +190,7 @@ object EffectMapper {
 
     private const val EFFECT_EPSILON = 0.0001f
 
-    private fun mapText(t: TextEffect): Media3Effect {
+    private fun mapText(t: TextEffect, frozenTimeMicros: Long? = null): Media3Effect {
         val spannable = SpannableString(t.text).apply {
             setSpan(ForegroundColorSpan(Color.WHITE), 0, length, 0)
             setSpan(BackgroundColorSpan(Color.argb(150, 0, 0, 0)), 0, length, 0)
@@ -194,7 +204,7 @@ object EffectMapper {
         val settings = overlaySettingsFor(t.position)
         val overlay: TextureOverlay = object : TextOverlay() {
             override fun getText(presentationTimeUs: Long): SpannableString =
-                if (presentationTimeUs in t.startMicros..t.endMicros) {
+                if ((frozenTimeMicros ?: presentationTimeUs) in t.startMicros..t.endMicros) {
                     spannable
                 } else {
                     SpannableString("")
@@ -205,14 +215,14 @@ object EffectMapper {
         return OverlayEffect(ImmutableList.of(overlay))
     }
 
-    private fun mapSticker(s: StickerEffect): Media3Effect {
+    private fun mapSticker(s: StickerEffect, frozenTimeMicros: Long? = null): Media3Effect {
         val spannable = SpannableString(s.sticker).apply {
             setSpan(AbsoluteSizeSpan(s.sizeSp, true), 0, length, 0)
         }
         val settings = overlaySettingsFor(s.position)
         val overlay: TextureOverlay = object : TextOverlay() {
             override fun getText(presentationTimeUs: Long): SpannableString =
-                if (presentationTimeUs in s.startMicros..s.endMicros) {
+                if ((frozenTimeMicros ?: presentationTimeUs) in s.startMicros..s.endMicros) {
                     spannable
                 } else {
                     SpannableString("")

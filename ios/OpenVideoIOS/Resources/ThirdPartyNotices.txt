@@ -1,0 +1,15 @@
+openVideo for iPhone — third-party notices
+
+The HSL saturation conversion in EffectRenderer.swift is adapted from
+AndroidX Media3 1.5.1 assets/shaders/fragment_shader_hsl_es2.glsl.
+Copyright 2022 The Android Open Source Project.
+Licensed under the Apache License, Version 2.0. See ApacheLicense.txt.
+The iOS adaptation removes hue/lightness adjustments and uses a Core Image
+color kernel while retaining the RGB/HSL conversion and additive saturation.
+
+Demo video excerpt: Sintel (2010)
+© copyright Blender Foundation | durian.blender.org
+Creative Commons Attribution3.0: https://creativecommons.org/licenses/by/3.0/
+Source, film and credits: https://durian.blender.org/
+Licensing: https://durian.blender.org/sharing/
+The bundled people_sample.mp4 is a shortened, re-encoded excerpt used to demonstrate editing. Edited previews and exports may crop, recolor or otherwise transform the excerpt. No endorsement by the Blender Foundation is implied.

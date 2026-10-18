@@ -22,6 +22,9 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.testTag
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -105,6 +108,13 @@ fun TimelinePanel(
         }
     }
 
+    LaunchedEffect(player, scrubbing) {
+        while (scrubbing) {
+            player.seekTo(scrubPosition.toLong())
+            delay(80)
+        }
+    }
+
     val effectivePos = if (scrubbing) scrubPosition.toLong() else positionMs
     val effectiveDuration = durationMs.coerceAtLeast(1L)
 
@@ -161,9 +171,23 @@ fun TimelinePanel(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(32.dp)
-                .semantics { contentDescription = "timeline_scrubber" },
+                .height(48.dp)
+                .testTag("timeline_scrubber")
+                .semantics { contentDescription = "Videoposition" },
         )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            fun step(direction: Int) {
+                player.pause()
+                val fps = (player as? ExoPlayer)?.videoFormat?.frameRate?.takeIf { it > 0f } ?: 30f
+                val target = (player.currentPosition + direction * (1000f / fps).toLong().coerceAtLeast(1L))
+                    .coerceIn(0L, player.duration.coerceAtLeast(0L))
+                player.seekTo(target)
+            }
+            TextButton(enabled = hasVideo, onClick = { step(-1) }) { Text("−1 Bild") }
+            Text(text = "${effectivePos / 1000}.${(effectivePos % 1000).toString().padStart(3, '0')} s", color = Color.White)
+            TextButton(enabled = hasVideo, onClick = { step(1) }) { Text("+1 Bild") }
+        }
 
         EffectTimelineOverlay(
             hasVideo = hasVideo,
@@ -206,7 +230,7 @@ private fun CompactPlaybackControls(
     isPlaying: Boolean,
     onTogglePlayPause: () -> Unit,
 ) {
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 48.dp) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -215,8 +239,9 @@ private fun CompactPlaybackControls(
                 onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) },
                 enabled = hasVideo,
                 modifier = Modifier
-                    .size(32.dp)
-                    .semantics { contentDescription = "skip_back" },
+                    .size(48.dp)
+                    .testTag("skip_back")
+                    .semantics { contentDescription = "Zehn Sekunden zurück" },
             ) {
                 Icon(
                     imageVector = Icons.Default.Replay10,
@@ -229,8 +254,9 @@ private fun CompactPlaybackControls(
                 onClick = onTogglePlayPause,
                 enabled = hasVideo,
                 modifier = Modifier
-                    .size(36.dp)
-                    .semantics { contentDescription = if (isPlaying) "pause" else "play" },
+                    .size(48.dp)
+                    .testTag(if (isPlaying) "pause" else "play")
+                    .semantics { contentDescription = if (isPlaying) "Pause" else "Abspielen" },
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -247,8 +273,9 @@ private fun CompactPlaybackControls(
                 },
                 enabled = hasVideo,
                 modifier = Modifier
-                    .size(32.dp)
-                    .semantics { contentDescription = "skip_forward" },
+                    .size(48.dp)
+                    .testTag("skip_forward")
+                    .semantics { contentDescription = "Zehn Sekunden vor" },
             ) {
                 Icon(
                     imageVector = Icons.Default.Forward10,

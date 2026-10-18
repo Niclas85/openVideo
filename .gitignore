@@ -42,3 +42,12 @@ node_modules/
 # Appium run artifacts
 tests/appium/*.png
 tests/appium/*.xml
+
+# Local device evidence, test output and distribution packages
+/parity-evidence/
+/test-results/
+/playstore/release/
+*.xcresult/
+*.xcarchive/
+*.ipa
+**/xcuserdata/

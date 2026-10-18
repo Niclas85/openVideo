@@ -195,11 +195,20 @@ fun ContextMenuSheet(
             }
             item {
                 QuickActionButton(
-                    label = "Frame",
+                    label = "Bild speichern",
                     icon = Icons.Default.IosShare,
                     active = false,
                     contentDescription = "action_export_frame",
                     onClick = { onAction(ContextAction.ExportFrame) },
+                )
+            }
+            item {
+                QuickActionButton(
+                    label = "Originalbild",
+                    icon = Icons.Default.IosShare,
+                    active = false,
+                    contentDescription = "action_export_original_frame",
+                    onClick = { onAction(ContextAction.ExportOriginalFrame) },
                 )
             }
             item {

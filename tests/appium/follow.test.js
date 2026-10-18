@@ -6,13 +6,15 @@ const capabilities = {
     'appium:automationName': 'UiAutomator2',
     'appium:appPackage': 'com.openvideo.app.debug',
     'appium:appActivity': 'com.openvideo.app.MainActivity',
+    'appium:udid': process.env.APPIUM_UDID || 'emulator-5554',
     'appium:noReset': true,
+    'appium:forceAppLaunch': true,
     'appium:newCommandTimeout': 180,
 };
 
 const wdOpts = {
     hostname: '127.0.0.1',
-    port: 4723,
+    port: Number(process.env.APPIUM_PORT || 4723),
     logLevel: 'info',
     capabilities,
 };
@@ -62,7 +64,7 @@ async function run() {
 
         console.log('--- Follow Test: wait for follow curve and playback movement ---');
         await driver.pause(8000);
-        await maybeClick(driver, '~play', 1000);
+        await maybeClick(driver, '~Abspielen', 1000);
         await driver.pause(3000);
 
         const previewRect = await preview.getElementRect(preview.elementId);

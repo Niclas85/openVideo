@@ -19,6 +19,31 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ProjectPersistenceInstrumentedTest {
 
+    @Test fun renameCopyTrashAndRestorePreserveTheSource() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val storage = ProjectStorage(context)
+        val original = Project(name = "Management regression", id = "test-${UUID.randomUUID()}")
+        val source = storage.save(original)
+        var copyFile: java.io.File? = null
+        try {
+            assertEquals("Renamed", storage.rename(original.id, " Renamed ").name)
+            val duplicate = storage.duplicate(original.id)
+            copyFile = java.io.File(context.filesDir, "projects/${duplicate.id}.openvideo.json")
+            assertTrue(duplicate.id != original.id)
+            assertEquals(original.tracks, duplicate.tracks)
+            storage.moveToTrash(original.id)
+            assertTrue(storage.loadById(original.id) == null)
+            assertTrue(storage.trashSummaries().any { it.id == original.id })
+            storage.restoreFromTrash(original.id)
+            assertEquals("Renamed", storage.loadById(original.id)?.name)
+            assertTrue(storage.loadById(duplicate.id) != null)
+        } finally {
+            source.delete()
+            copyFile?.delete()
+            java.io.File(context.filesDir, "project-trash/${original.id}.openvideo.json").delete()
+        }
+    }
+
     @Test
     fun projectRoundTripAndReplacementPreserveEdits() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -41,6 +41,8 @@ fun TopActionBar(
     onExport: () -> Unit = {},
     onCancelExport: () -> Unit = {},
     exporting: Boolean = false,
+    progressPercent: Int? = null,
+    saveStatus: String = "",
     canExport: Boolean = false,
 ) {
     TopAppBar(
@@ -69,9 +71,10 @@ fun TopActionBar(
                         fontSize = 18.sp,
                     )
                     Text(
-                        text = "Studio",
+                        text = if (exporting) progressPercent?.let { "Export: $it %" } ?: "Export läuft …" else saveStatus.ifBlank { "Studio" },
                         color = Color(0xFF8F94A3),
                         fontSize = 11.sp,
+                        maxLines = 2,
                     )
                 }
             }

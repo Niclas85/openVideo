@@ -2,6 +2,7 @@ package com.openvideo.core.engine.tracking
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -24,51 +25,61 @@ data class DetectedObject(
 
 class ObjectDetectorWrapper(context: Context) : Closeable {
 
-    private val detector: ObjectDetector? = runCatching {
-        val baseOptions = BaseOptions.builder()
+    @Volatile private var closed = false
+
+    private val options = ObjectDetector.ObjectDetectorOptions.builder()
+        .setBaseOptions(BaseOptions.builder()
             .setModelAssetPath(MODEL_ASSET)
-            .build()
-        val options = ObjectDetector.ObjectDetectorOptions.builder()
-            .setBaseOptions(baseOptions)
-            .setRunningMode(RunningMode.IMAGE)
-            .setMaxResults(MAX_RESULTS)
-            .setScoreThreshold(SCORE_THRESHOLD)
-            .build()
+            .build())
+        .setRunningMode(RunningMode.IMAGE)
+        .setMaxResults(MAX_RESULTS)
+        .setScoreThreshold(SCORE_THRESHOLD)
+        .build()
+
+    private val detector: ObjectDetector? = runCatching {
         ObjectDetector.createFromOptions(context, options)
-    }.getOrNull()
+    }.onFailure { Log.e("ObjectDetector", "Unable to initialize object detection", it) }.getOrNull()
 
-    val isAvailable: Boolean get() = detector != null
+    val isAvailable: Boolean get() = detector != null && !closed
 
+    @Synchronized
     fun detect(bitmap: Bitmap): List<DetectedObject> {
-        val det = detector ?: return emptyList()
+        if (!isAvailable) return emptyList()
         val workingBitmap = bitmap.scaledForDetection()
         return try {
             val mpImage = BitmapImageBuilder(workingBitmap).build()
-            val result: ObjectDetectorResult = det.detect(mpImage)
-            val w = workingBitmap.width.toFloat().coerceAtLeast(1f)
-            val h = workingBitmap.height.toFloat().coerceAtLeast(1f)
-            result.detections().map { d ->
-                val box = d.boundingBox()
-                val cat = d.categories().maxByOrNull { it.score() }
-                val padX = (box.width() * BOX_PADDING_FRACTION).coerceAtLeast(MIN_BOX_PADDING_PX)
-                val padY = (box.height() * BOX_PADDING_FRACTION).coerceAtLeast(MIN_BOX_PADDING_PX)
-                DetectedObject(
-                    left = ((box.left - padX) / w).coerceIn(0f, 1f),
-                    top = ((box.top - padY) / h).coerceIn(0f, 1f),
-                    right = ((box.right + padX) / w).coerceIn(0f, 1f),
-                    bottom = ((box.bottom + padY) / h).coerceIn(0f, 1f),
-                    label = cat?.categoryName().orEmpty(),
-                    score = cat?.score() ?: 0f,
-                )
-            }.sortedByDescending { it.score }
+            try {
+                val result: ObjectDetectorResult = requireNotNull(detector).detect(mpImage)
+                val w = workingBitmap.width.toFloat().coerceAtLeast(1f)
+                val h = workingBitmap.height.toFloat().coerceAtLeast(1f)
+                result.detections().map { d ->
+                    val box = d.boundingBox()
+                    val cat = d.categories().maxByOrNull { it.score() }
+                    val padX = (box.width() * BOX_PADDING_FRACTION).coerceAtLeast(MIN_BOX_PADDING_PX)
+                    val padY = (box.height() * BOX_PADDING_FRACTION).coerceAtLeast(MIN_BOX_PADDING_PX)
+                    DetectedObject(
+                        left = ((box.left - padX) / w).coerceIn(0f, 1f),
+                        top = ((box.top - padY) / h).coerceIn(0f, 1f),
+                        right = ((box.right + padX) / w).coerceIn(0f, 1f),
+                        bottom = ((box.bottom + padY) / h).coerceIn(0f, 1f),
+                        label = cat?.categoryName().orEmpty(),
+                        score = cat?.score() ?: 0f,
+                    )
+                }.sortedByDescending { it.score }
+            } finally {
+                mpImage.close()
+            }
         } finally {
-            if (workingBitmap !== bitmap) {
+            if (!workingBitmap.isRecycled) {
                 workingBitmap.recycle()
             }
         }
     }
 
+    @Synchronized
     override fun close() {
+        if (closed) return
+        closed = true
         detector?.close()
     }
 
@@ -79,7 +90,9 @@ class ObjectDetectorWrapper(context: Context) : Closeable {
 
 private fun Bitmap.scaledForDetection(): Bitmap {
     val longestEdge = maxOf(width, height)
-    if (longestEdge <= MAX_DETECTION_EDGE_PX) return this
+    // MPImage.close() recycles the BitmapImageContainer's bitmap. Never hand it
+    // the caller-owned bitmap, even if no downscaling is needed.
+    if (longestEdge <= MAX_DETECTION_EDGE_PX) return copy(Bitmap.Config.ARGB_8888, false)
     val scale = MAX_DETECTION_EDGE_PX.toFloat() / longestEdge
     val targetWidth = (width * scale).roundToInt().coerceAtLeast(1)
     val targetHeight = (height * scale).roundToInt().coerceAtLeast(1)

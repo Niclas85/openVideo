@@ -6,7 +6,8 @@ const capabilities = {
     'appium:appPackage': 'com.openvideo.app.debug',
     'appium:appActivity': 'com.openvideo.app.MainActivity',
     'appium:udid': process.env.APPIUM_UDID || 'emulator-5554',
-    'appium:noReset': false,
+    'appium:noReset': true,
+    'appium:forceAppLaunch': true,
     'appium:newCommandTimeout': 180,
     'appium:adbExecTimeout': 120000,
     'appium:uiautomator2ServerInstallTimeout': 120000,
@@ -15,7 +16,7 @@ const capabilities = {
 
 const wdOpts = {
     hostname: '127.0.0.1',
-    port: 4723,
+    port: Number(process.env.APPIUM_PORT || 4723),
     logLevel: 'warn',
     capabilities,
 };
@@ -80,7 +81,7 @@ async function run() {
         await clickIfExists(driver, '~load_test_video', 8000);
         await driver.pause(2500);
 
-        assert(await exists(driver, '~timeline_scrubber', 8000), 'timeline should be visible after loading test video');
+        assert(await exists(driver, '~Videoposition', 8000), 'timeline should be visible after loading test video');
 
         const textAction = await findWithScroll(driver, '~action_text');
         await textAction.click();

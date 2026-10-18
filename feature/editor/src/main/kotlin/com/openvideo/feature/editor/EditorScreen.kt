@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -49,6 +50,7 @@ fun EditorScreen(
     onLoadTestVideo: () -> Unit = viewModel::loadTestVideo,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val player by viewModel.players.collectAsStateWithLifecycle()
     val configuration = LocalConfiguration.current
     val isExpandedWidth = configuration.smallestScreenWidthDp >= 600 ||
         configuration.screenWidthDp >= 840
@@ -56,7 +58,10 @@ fun EditorScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var exportDialogOpen by remember { mutableStateOf(false) }
     var projectDialogOpen by remember { mutableStateOf(false) }
-    var exportName by remember { mutableStateOf("mein_video") }
+    var exportName by rememberSaveable { mutableStateOf("mein_video") }
+    var renameId by remember { mutableStateOf<String?>(null) }
+    var renameName by remember { mutableStateOf("") }
+    var deleteId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -76,9 +81,11 @@ fun EditorScreen(
                     projectDialogOpen = true
                 },
                 onSaveProject = viewModel::onSaveProject,
-                onExport = { exportDialogOpen = true },
+                onExport = { exportName = state.project?.name ?: "mein_video"; exportDialogOpen = true },
                 onCancelExport = viewModel::cancelExport,
                 exporting = state.exporting,
+                progressPercent = state.exportProgressPercent,
+                saveStatus = state.saveStatus,
                 canExport = state.project != null,
             )
         },
@@ -91,7 +98,7 @@ fun EditorScreen(
                 onDismissRequest = { projectDialogOpen = false },
                 title = { Text("Projekt laden") },
                 text = {
-                    if (state.savedProjects.isEmpty()) {
+                    if (state.savedProjects.isEmpty() && state.trashedProjects.isEmpty()) {
                         Text("Noch keine gespeicherten Projekte vorhanden.")
                     } else {
                         Column(
@@ -102,6 +109,7 @@ fun EditorScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             state.savedProjects.forEach { project ->
+                                Column {
                                 TextButton(
                                     onClick = {
                                         viewModel.loadSavedProject(project.id)
@@ -121,11 +129,28 @@ fun EditorScreen(
                                         )
                                     }
                                 }
+                                Row {
+                                    TextButton(onClick = { renameId = project.id; renameName = project.name }) { Text("Umbenennen") }
+                                    TextButton(onClick = { viewModel.duplicateProject(project.id) }) { Text("Kopie") }
+                                    TextButton(onClick = { deleteId = project.id }) { Text("Löschen") }
+                                }
+                                }
+                            }
+                            if (state.trashedProjects.isNotEmpty()) {
+                                Text("Papierkorb")
+                                state.trashedProjects.forEach { project ->
+                                    TextButton(onClick = { viewModel.restoreProject(project.id) }) {
+                                        Text("Wiederherstellen: ${project.name}")
+                                    }
+                                }
                             }
                         }
                     }
                 },
                 confirmButton = {
+                    if (state.canRestoreProject) {
+                        TextButton(onClick = viewModel::restoreDeletedProject) { Text("Löschen rückgängig") }
+                    }
                     TextButton(onClick = { projectDialogOpen = false }) {
                         Text("Schließen")
                     }
@@ -133,11 +158,28 @@ fun EditorScreen(
             )
         }
 
+        renameId?.let { id ->
+            AlertDialog(onDismissRequest = { renameId = null }, title = { Text("Projekt umbenennen") },
+                text = { OutlinedTextField(value = renameName, onValueChange = { renameName = it.take(100) },
+                    singleLine = true, label = { Text("Projektname") }) },
+                confirmButton = { TextButton(enabled = renameName.isNotBlank(), onClick = {
+                    viewModel.renameProject(id, renameName); renameId = null
+                }) { Text("Speichern") } },
+                dismissButton = { TextButton(onClick = { renameId = null }) { Text("Abbrechen") } })
+        }
+        deleteId?.let { id ->
+            AlertDialog(onDismissRequest = { deleteId = null }, title = { Text("Projekt löschen?") },
+                text = { Text("Das Projekt wird in den Papierkorb verschoben. Das Quellvideo bleibt unverändert.") },
+                confirmButton = { TextButton(onClick = { viewModel.deleteProject(id); deleteId = null }) { Text("In Papierkorb") } },
+                dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Abbrechen") } })
+        }
+
         if (exportDialogOpen) {
             AlertDialog(
                 onDismissRequest = { if (!state.exporting) exportDialogOpen = false },
-                title = { Text("Export benennen") },
+                title = { Text("Video exportieren") },
                 text = {
+                    Column {
                     OutlinedTextField(
                         value = exportName,
                         onValueChange = { exportName = it },
@@ -145,6 +187,8 @@ fun EditorScreen(
                         label = { Text("Dateiname") },
                         suffix = { Text(".mp4") },
                     )
+                    Text("Bitte die App während des Exports geöffnet lassen. Du kannst den Export jederzeit oben abbrechen.")
+                    }
                 },
                 confirmButton = {
                     Button(
@@ -177,12 +221,12 @@ fun EditorScreen(
             Row(content) {
                 Column(modifier = Modifier.weight(1f)) {
                     PreviewSurface(
-                        player = viewModel.player,
+                        player = player,
                         hasVideo = state.project != null,
                         detectedBoxes = if (state.previewOriginal) emptyList() else state.detectedBoxes,
                         selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
                         selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
-                        aspectCrop = state.aspectCrop,
+                        aspectCrop = if (state.previewOriginal) com.openvideo.core.model.AspectRatio.ORIGINAL else state.aspectCrop,
                         filterActive = !state.previewOriginal &&
                             (state.activeFilter != FilterPreset.NONE ||
                                 !state.colorAdjustments.isNeutral),
@@ -194,7 +238,7 @@ fun EditorScreen(
                         modifier = Modifier.weight(1f),
                     )
                     TimelinePanel(
-                        player = viewModel.player,
+                        player = player,
                         hasVideo = state.project != null,
                         onTogglePlayPause = viewModel::togglePlayPause,
                         state = state.timeline,
@@ -284,17 +328,19 @@ fun EditorScreen(
                 }
             }
         } else {
+            // On compact phones the preview and timeline can consume almost the
+            // whole height. Scroll the full editor so tools retain usable space.
             Column(
-                content,
+                content.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PreviewSurface(
-                    player = viewModel.player,
+                    player = player,
                     hasVideo = state.project != null,
                     detectedBoxes = if (state.previewOriginal) emptyList() else state.detectedBoxes,
                     selectedBoxIndex = if (state.previewOriginal) null else state.followingBoxIndex,
                     selectedPoint = if (state.previewOriginal) null else state.selection?.focusPoint,
-                    aspectCrop = state.aspectCrop,
+                    aspectCrop = if (state.previewOriginal) com.openvideo.core.model.AspectRatio.ORIGINAL else state.aspectCrop,
                     filterActive = !state.previewOriginal &&
                         (state.activeFilter != FilterPreset.NONE ||
                             !state.colorAdjustments.isNeutral),
@@ -308,7 +354,7 @@ fun EditorScreen(
                         .aspectRatio(16f / 9f),
                 )
                 TimelinePanel(
-                    player = viewModel.player,
+                    player = player,
                     hasVideo = state.project != null,
                     onTogglePlayPause = viewModel::togglePlayPause,
                     state = state.timeline,
@@ -331,9 +377,7 @@ fun EditorScreen(
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxWidth(),
                 ) {
                     ContextMenuSheet(
                         hasVideo = state.project != null,

@@ -55,10 +55,10 @@ async function run() {
         await object.click();
         await driver.pause(9000);
 
-        await maybeClick(driver, '~play', 1000);
+        await maybeClick(driver, '~Abspielen', 1000);
         await driver.pause(5200);
 
-        await maybeClick(driver, '~pause', 1000);
+        await maybeClick(driver, '~Pause', 1000);
         await driver.pause(1200);
     } finally {
         await driver.deleteSession();
