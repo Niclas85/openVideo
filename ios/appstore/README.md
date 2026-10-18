@@ -28,15 +28,17 @@ are entered only in App Store Connect and are deliberately excluded here.
   territories. Apple Silicon Mac and Apple Vision Pro availability disabled,
   as explicitly requested by the owner.
 
-## Outstanding
+## Submission
 
-- Final owner confirmation and App Review submission.
-- The broader validation limits remain recorded in `../VALIDATION.md`.
+The owner explicitly confirmed submission with the documented validation limits.
+Version **1.0 (14)** was submitted on **18 October 2026 at 22:27 Europe/Zurich**.
+App Store Connect confirms **Waiting for Review**.
+Submission ID: `9a16b414-b321-4e23-a17a-66397fb63d54`.
 
-Apple accepted the submission preflight. Version 1.0 (14) is **Ready for Review**
-in a submission draft with the final Submit for Review button enabled. It has
-not been submitted and is not publicly available.
-Automatic release after Apple approval is the existing release setting.
+The app is not yet publicly available. After Apple approval it is configured to
+release automatically, free in all 175 countries/regions, for iPhone and iPad.
+The broader validation limits remain recorded in `../VALIDATION.md`; submission
+does not establish completion of those checks.
 
 The first new iPad screenshot/interaction run failed while trying to pause the
 short demo. The test repeatedly queried geometry before tapping; these queries
