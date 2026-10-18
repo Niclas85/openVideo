@@ -24,14 +24,18 @@ are entered only in App Store Connect and are deliberately excluded here.
 - Two actual 13-inch iPad screenshots (2064 × 2752) captured and visually
   reviewed after the focused screenshot/interaction flow passed, then uploaded
   and verified as processed in App Store Connect.
+- Free pricing configured for all 175 countries/regions, including future
+  territories. Apple Silicon Mac and Apple Vision Pro availability disabled,
+  as explicitly requested by the owner.
 
 ## Outstanding
 
-- Initial price and country availability selection.
-- Final submission readiness check and App Review submission.
+- Final owner confirmation and App Review submission.
 - The broader validation limits remain recorded in `../VALIDATION.md`.
 
-The App Store version remains **Prepare for Submission**, not publicly available.
+Apple accepted the submission preflight. Version 1.0 (14) is **Ready for Review**
+in a submission draft with the final Submit for Review button enabled. It has
+not been submitted and is not publicly available.
 Automatic release after Apple approval is the existing release setting.
 
 The first new iPad screenshot/interaction run failed while trying to pause the
