@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
@@ -23,6 +24,7 @@ import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
@@ -45,6 +47,7 @@ import com.openvideo.core.engine.ExportDimensions
 import androidx.media3.transformer.Effects as TransformerEffects
 import androidx.media3.common.Effect as Media3Effect
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 @OptIn(UnstableApi::class)
 object EffectMapper {
@@ -65,17 +68,35 @@ object EffectMapper {
         effects: List<Effect>,
         outputDimensions: ExportDimensions? = null,
         frozenTimeMicros: Long? = null,
+        includeAudio: Boolean = true,
+        clipDurationMicros: Long? = null,
     ): MappedEffects {
         val audioProcessors = mutableListOf<AudioProcessor>()
         val videoEffects = mutableListOf<Media3Effect>()
+        var exportEndMicros: Long? = null
         effects.forEach { effect ->
             when (effect) {
                 is SpeedRamp -> {
-                    val pair = TransformerEffects.createExperimentalSpeedChangingEffect(
-                        KeyframeSpeedProvider(effect),
-                    )
-                    audioProcessors += pair.first
-                    videoEffects += pair.second
+                    val speed = KeyframeSpeedProvider(effect)
+                    val duration = clipDurationMicros ?: Long.MAX_VALUE
+                    val constantSpeed = speed.constantSpeedFor(duration)
+                    if (!includeAudio || constantSpeed != null) {
+                        videoEffects += SpeedChangeEffect(speed)
+                        if (includeAudio && constantSpeed != null && constantSpeed != 1f) {
+                            // Constant speed needs no audio-driven video timestamp callbacks.
+                            audioProcessors += SonicAudioProcessor().apply {
+                                setSpeed(constantSpeed)
+                                setPitch(constantSpeed)
+                            }
+                            clipDurationMicros?.takeIf { effects.count { it is SpeedRamp } == 1 }?.let {
+                                exportEndMicros = (it / constantSpeed.toDouble()).roundToLong()
+                            }
+                        }
+                    } else {
+                        val pair = TransformerEffects.createExperimentalSpeedChangingEffect(speed)
+                        audioProcessors += pair.first
+                        videoEffects += pair.second
+                    }
                 }
                 is AspectCrop -> {
                     val presentation = outputDimensions?.let { size ->
@@ -99,7 +120,7 @@ object EffectMapper {
                 else -> videoEffects += map(listOf(effect))
             }
         }
-        return MappedEffects(audioProcessors, videoEffects)
+        return MappedEffects(audioProcessors, videoEffects, exportEndMicros)
     }
 
     private fun mapAspectCrop(c: AspectCrop): Media3Effect? {
@@ -259,6 +280,7 @@ object EffectMapper {
 data class MappedEffects(
     val audioProcessors: List<AudioProcessor>,
     val videoEffects: List<Media3Effect>,
+    val exportEndMicros: Long? = null,
 )
 
 @OptIn(UnstableApi::class)
@@ -364,6 +386,11 @@ private class KeyframeSpeedProvider(
     private val keyframes = speedRamp.factorKeyframes
         .ifEmpty { listOf(FloatKeyframe(startMicros, 1f, Easing.LINEAR)) }
         .sortedBy { it.timeMicros }
+
+    fun constantSpeedFor(durationMicros: Long): Float? =
+        getSpeed(0L).takeIf {
+            startMicros == 0L && endMicros >= durationMicros && getNextSpeedChangeTimeUs(0L) == C.TIME_UNSET
+        }
 
     override fun getSpeed(timeUs: Long): Float {
         if (timeUs < startMicros || timeUs > endMicros) return 1f

@@ -26,6 +26,7 @@ dependencies {
     api(project(":core:model"))
     api(libs.bundles.media3)
 
+    implementation(libs.androidx.media3.muxer)
     implementation(libs.mediapipe.tasks.vision)
 
     implementation(libs.androidx.core.ktx)

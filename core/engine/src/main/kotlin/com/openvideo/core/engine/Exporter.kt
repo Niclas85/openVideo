@@ -2,11 +2,14 @@ package com.openvideo.core.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -27,11 +30,13 @@ import com.openvideo.core.model.Project
 import com.openvideo.core.model.SpeedRamp
 import com.openvideo.core.model.TrackKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import java.io.File
 
 @OptIn(UnstableApi::class)
 class Exporter(private val context: Context) {
@@ -42,47 +47,98 @@ class Exporter(private val context: Context) {
         removeAudio: Boolean = false,
         onProgress: (Int?) -> Unit = {},
     ): ExportResult = withContext(Dispatchers.Main) {
-            val editedItems = project.tracks
-                .filter { it.kind == TrackKind.VIDEO }
-                .flatMap { track -> track.clips.map { clip -> track to clip } }
-                .sortedBy { (_, clip) -> clip.timelineStartMicros }
-                .map { (track, clip) ->
-                    val outputDimensions = clip.effects
-                        .filterIsInstance<AspectCrop>()
-                        .lastOrNull()
-                        ?.target
-                        ?.let(project.canvas::exportDimensionsFor)
-                    val mappedEffects = EffectMapper.mapForExport(
-                        clip.effectsForExport(),
-                        outputDimensions = outputDimensions,
-                    )
-                    val shouldRemoveAudio = removeAudio ||
-                        track.muted ||
-                        clip.volume <= 0f ||
-                        clip.effects.any { it is AudioMute }
-                    val mediaItem = MediaItem.Builder()
-                        .setUri(clip.sourceUri)
-                        .setClipStartPositionMs((clip.sourceInMicros / 1_000L).coerceAtLeast(0L))
-                        .apply {
-                            if (clip.sourceOutMicros > clip.sourceInMicros) {
-                                setClipEndPositionMs(clip.sourceOutMicros / 1_000L)
-                            }
-                        }
-                        .build()
-                    EditedMediaItem.Builder(mediaItem)
-                        .setRemoveAudio(shouldRemoveAudio)
-                        .setEffects(
-                            Effects(
-                                mappedEffects.audioProcessors,
-                                mappedEffects.videoEffects,
-                            ),
-                        )
-                        .build()
+        val output = File(outputPath)
+        val clips = project.tracks
+            .filter { it.kind == TrackKind.VIDEO }
+            .flatMap { track -> track.clips.map { clip -> track to clip } }
+            .sortedBy { (_, clip) -> clip.timelineStartMicros }
+        val items = withContext(Dispatchers.IO) {
+            clips.map { (track, clip) ->
+                val effects = clip.effectsForExport()
+                val shouldRemoveAudio = removeAudio || track.muted || clip.volume <= 0f ||
+                    effects.any { it is AudioMute } ||
+                    (effects.any { it is SpeedRamp } && !sourceHasAudio(Uri.parse(clip.sourceUri)))
+                Triple(clip, effects, shouldRemoveAudio)
+            }
+        }
+        suspend fun renderExport(videoMimeType: String? = null): ExportResult {
+            var exportEndMicros: Long? = null
+            val editedItems = items.map { (clip, effects, shouldRemoveAudio) ->
+                val outputDimensions = clip.effects.filterIsInstance<AspectCrop>().lastOrNull()
+                    ?.target?.let(project.canvas::exportDimensionsFor)
+                val startMs = (clip.sourceInMicros / 1_000L).coerceAtLeast(0L)
+                val endMs = (clip.sourceOutMicros / 1_000L).takeIf { it > startMs }
+                val mappedEffects = EffectMapper.mapForExport(
+                    effects,
+                    outputDimensions = outputDimensions,
+                    includeAudio = !shouldRemoveAudio,
+                    clipDurationMicros = endMs?.let { (it - startMs) * 1_000L },
+                )
+                if (items.size == 1) exportEndMicros = mappedEffects.exportEndMicros
+                val clipping = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startMs)
+                    .apply { endMs?.let(::setEndPositionMs) }
+                    .build()
+                val mediaItem = MediaItem.Builder()
+                    .setUri(clip.sourceUri)
+                    .setClippingConfiguration(clipping)
+                    .build()
+                EditedMediaItem.Builder(mediaItem)
+                    .setRemoveAudio(shouldRemoveAudio)
+                    .setEffects(Effects(mappedEffects.audioProcessors, mappedEffects.videoEffects))
+                    .build()
+            }
+            return render(editedItems, outputPath, onProgress, videoMimeType, exportEndMicros)
+        }
+
+        try {
+            val result = try {
+                renderExport()
+            } catch (error: ExportException) {
+                if (error.errorCode != ExportException.ERROR_CODE_MUXING_TIMEOUT) throw error
+                coroutineContext.ensureActive()
+                Log.w("OpenVideoExport", "Export stalled; retrying once with H.264 requested", error)
+                withContext(Dispatchers.IO) {
+                    check(!output.exists() || output.delete()) {
+                        "Die unvollständige Exportdatei konnte nicht ersetzt werden."
+                    }
                 }
+                onProgress(null)
+                try {
+                    // Media3 audio processors and effects are stateful; create a fresh graph.
+                    renderExport(videoMimeType = MimeTypes.VIDEO_H264)
+                } catch (retryError: ExportException) {
+                    retryError.addSuppressed(error)
+                    if (retryError.errorCode == ExportException.ERROR_CODE_MUXING_TIMEOUT) {
+                        throw IllegalStateException(
+                            "Der Videoexport ist stehen geblieben. Deine Bearbeitung ist weiterhin geöffnet.",
+                            retryError,
+                        )
+                    }
+                    throw retryError
+                }
+            }
+            check(result.videoFrameCount > 0 && output.length() > 0) {
+                "Der Export hat kein abspielbares Video erzeugt."
+            }
+            result
+        } catch (error: Throwable) {
+            output.delete()
+            throw error
+        }
+    }
 
-            require(editedItems.isNotEmpty()) { "No clips to export" }
-
-            render(editedItems, outputPath, onProgress)
+    private fun sourceHasAudio(uri: Uri): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+        } catch (_: RuntimeException) {
+            // Let Transformer diagnose invalid or unreadable inputs.
+            true
+        } finally {
+            retriever.release()
+        }
     }
 
     /** Freeze the same effect pipeline used for video export at the selected clip-local time. */
@@ -128,13 +184,20 @@ class Exporter(private val context: Context) {
         items: List<EditedMediaItem>,
         outputPath: String,
         onProgress: (Int?) -> Unit = {},
+        videoMimeType: String? = null,
+        exportEndMicros: Long? = null,
     ): ExportResult = suspendCancellableCoroutine { cont ->
+            require(items.isNotEmpty()) { "No clips to export" }
             val sequence = EditedMediaItemSequence.Builder(items).build()
             val composition = Composition.Builder(sequence).build()
             val handler = Handler(Looper.getMainLooper())
             var poll: Runnable? = null
 
             val transformer = Transformer.Builder(context)
+                .apply {
+                    videoMimeType?.let(::setVideoMimeType)
+                    exportEndMicros?.let { setMuxerFactory(TrimmedMp4Muxer.Factory(it)) }
+                }
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         poll?.let(handler::removeCallbacks)
